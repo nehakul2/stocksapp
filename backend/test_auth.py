@@ -53,12 +53,51 @@ def test_watchlist_requires_login():
 def test_watchlists_are_per_user_and_ordered():
     a = signup("a@example.com").json()["token"]
     b = signup("b@example.com").json()["token"]
-    r = client.put("/api/watchlist", headers=headers(a), json={"tickers": ["tgt", "WMT", "TGT", ".DJI"]})
-    assert r.json()["tickers"] == ["TGT", "WMT", "^DJI"]  # upper-cased, de-duplicated, aliases resolved
-    assert client.get("/api/watchlist", headers=headers(a)).json()["tickers"] == ["TGT", "WMT", "^DJI"]
-    assert client.get("/api/watchlist", headers=headers(b)).json()["tickers"] == []
-    client.put("/api/watchlist", headers=headers(a), json={"tickers": ["WMT"]})
-    assert client.get("/api/watchlist", headers=headers(a)).json()["tickers"] == ["WMT"]
+
+    before = client.get("/api/watchlist", headers=headers(a))
+    assert before.status_code == 200
+    version = before.json()["version"]
+
+    r = client.put(
+        "/api/watchlist",
+        headers=headers(a),
+        json={
+            "tickers": ["tgt", "WMT", "TGT", ".DJI"],
+            "version": version
+        }
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["tickers"] == ["TGT", "WMT", "^DJI"]
+    assert r.json()["version"] == version + 1
+
+    a_list = client.get("/api/watchlist", headers=headers(a))
+    assert a_list.status_code == 200
+    assert a_list.json()["tickers"] == ["TGT", "WMT", "^DJI"]
+    assert a_list.json()["version"] == version + 1
+
+    b_list = client.get("/api/watchlist", headers=headers(b))
+    assert b_list.status_code == 200
+    assert b_list.json()["tickers"] == []
+
+    current_version = a_list.json()["version"]
+
+    r = client.put(
+        "/api/watchlist",
+        headers=headers(a),
+        json={
+            "tickers": ["WMT"],
+            "version": current_version
+        }
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["version"] == current_version + 1
+
+    final = client.get("/api/watchlist", headers=headers(a))
+    assert final.status_code == 200
+    assert final.json()["tickers"] == ["WMT"]
+    assert final.json()["version"] == current_version + 1
 
 
 def test_cors_only_allows_listed_origins():

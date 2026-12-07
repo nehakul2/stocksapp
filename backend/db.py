@@ -1,6 +1,7 @@
 """Database setup. Uses DATABASE_URL (Postgres on Railway/Neon); falls back to a
 local SQLite file so the app runs on a laptop with no setup."""
 import os
+from config import is_managed_environment
 from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, create_engine
@@ -14,12 +15,22 @@ def database_url() -> str:
         url = url[5:].strip()
     url = url.strip("'\"").strip()
     if not url:
+        if is_managed_environment():
+            raise RuntimeError(
+                "DATABASE_URL must be configured in a managed environment."
+            )
         return "sqlite:///./stocksapp.db"
     # Providers hand out postgres:// or postgresql://; SQLAlchemy needs the driver named.
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://"):]
     if url.startswith("postgresql://"):
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
+
+    if is_managed_environment() and not url.startswith("postgresql+psycopg://"):
+        raise RuntimeError(
+            "A PostgreSQL DATABASE_URL is required in a managed environment."
+        )
+
     return url
 
 
@@ -64,6 +75,7 @@ class WatchlistItem(Base):
     position: Mapped[int] = mapped_column(Integer, default=0)
 
 
+
 class Watchlist(Base):
     """A named list of tickers. Every user has at least one."""
     __tablename__ = "watchlists"
@@ -72,6 +84,14 @@ class Watchlist(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(40))
     position: Mapped[int] = mapped_column(Integer, default=0)
+
+    version: Mapped[int] = mapped_column(
+            Integer,
+            nullable=False,
+            default=1,
+            server_default="1"
+        )
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -157,6 +177,32 @@ class AiUsage(Base):
 
 def init_db() -> None:
     Base.metadata.create_all(engine)
+
+def validate_schema_revision() -> None:
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    config = Config(
+        str(Path(__file__).resolve().parent / "alembic.ini")
+    )
+
+    scripts = ScriptDirectory.from_config(config)
+    expected = set(scripts.get_heads())
+
+    with engine.connect() as connection:
+        context = MigrationContext.configure(connection)
+        actual = set(context.get_current_heads())
+
+    if not expected or actual != expected:
+        raise RuntimeError(
+            "Database schema revision mismatch. "
+            f"Expected: {sorted(expected)}; "
+            f"Actual: {sorted(actual)}. "
+            "Apply the required Alembic migrations before startup."
+        )
 
 
 def get_db():

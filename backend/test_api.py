@@ -110,3 +110,160 @@ def test_market_note_large_gap_without_earnings(monkeypatch):
     monkeypatch.setattr(core, "fetch_history", _two_series(-4.0, 0.0))
     e = client.get("/api/stocks/TGT").json()["explanation"]
     assert "lagged" in e["market_note"] and "specific to the stock" in e["market_note"]
+
+def test_history_excludes_missing_ohlc(monkeypatch):
+    hist = fake_history("IBM", "2y")
+
+    invalid_date = hist.index[-1].strftime("%Y-%m-%d")
+
+    # Simulate the incomplete IBM historical record.
+    hist.loc[
+        hist.index[-1],
+        ["Open", "High", "Low", "Close"]
+    ] = np.nan
+
+    monkeypatch.setattr(
+        core,
+        "fetch_history",
+        lambda ticker, period: hist.copy()
+    )
+
+    response = client.get(
+        "/api/stocks/IBM/history",
+        params={"range": "6mo"}
+    )
+
+    assert response.status_code == 200
+
+    bars = response.json()["bars"]
+
+    assert len(bars) == 130
+
+    assert invalid_date not in [b["date"] for b in bars]
+
+    for bar in bars:
+        for key in ("open", "high", "low", "close"):
+            assert bar[key] is not None
+            assert np.isfinite(bar[key])
+
+    assert bars[-1]["date"] == hist.index[-2].strftime("%Y-%m-%d")
+
+@pytest.mark.parametrize("column", ["Open", "High", "Low", "Close"])
+def test_history_excludes_partial_ohlc(monkeypatch, column):
+    hist = fake_history("IBM", "2y")
+
+    invalid_date = hist.index[-1].strftime("%Y-%m-%d")
+
+    # Make only one OHLC field invalid.
+    hist.loc[hist.index[-1], column] = np.nan
+
+    monkeypatch.setattr(
+        core,
+        "fetch_history",
+        lambda ticker, period: hist.copy()
+    )
+
+    response = client.get(
+        "/api/stocks/IBM/history",
+        params={"range": "6mo"}
+    )
+
+    assert response.status_code == 200
+
+    bars = response.json()["bars"]
+
+    assert len(bars) == 130
+    assert invalid_date not in [b["date"] for b in bars]
+
+    for bar in bars:
+        for key in ("open", "high", "low", "close"):
+            assert bar[key] is not None
+            assert np.isfinite(bar[key])
+
+@pytest.mark.parametrize("column", ["Open", "High", "Low", "Close"])
+@pytest.mark.parametrize("invalid_value", [np.inf, -np.inf])
+def test_history_excludes_infinite_ohlc(
+    monkeypatch, column, invalid_value
+):
+    hist = fake_history("IBM", "2y")
+
+    invalid_date = hist.index[-1].strftime("%Y-%m-%d")
+
+    hist.loc[hist.index[-1], column] = invalid_value
+
+    monkeypatch.setattr(
+        core,
+        "fetch_history",
+        lambda ticker, period: hist.copy()
+    )
+
+    response = client.get(
+        "/api/stocks/IBM/history",
+        params={"range": "6mo"}
+    )
+
+    assert response.status_code == 200
+
+    bars = response.json()["bars"]
+
+    assert len(bars) == 130
+    assert invalid_date not in [b["date"] for b in bars]
+
+    for bar in bars:
+        for key in ("open", "high", "low", "close"):
+            assert bar[key] is not None
+            assert np.isfinite(bar[key])
+
+def test_history_all_invalid_ohlc(monkeypatch):
+    hist = fake_history("IBM", "2y")
+
+    # Simulate all historical records having missing prices.
+    hist[["Open", "High", "Low", "Close"]] = np.nan
+
+    monkeypatch.setattr(
+        core,
+        "fetch_history",
+        lambda ticker, period: hist.copy()
+    )
+
+    response = client.get(
+        "/api/stocks/IBM/history",
+        params={"range": "6mo"}
+    )
+
+    assert response.status_code == 422
+
+    assert response.json()["detail"] == (
+        "No valid historical price data available for IBM."
+    )
+
+def test_history_sma_after_invalid_ohlc_removed(monkeypatch):
+    hist = fake_history("IBM", "2y")
+
+    # Introduce an invalid record within the latest 5 days.
+    hist.loc[hist.index[-3], "Open"] = np.nan
+
+    # Independently calculate the expected SMA.
+    valid_hist = hist.drop(index=hist.index[-3])
+    expected_sma_5 = valid_hist["Close"].tail(5).mean()
+
+    monkeypatch.setattr(
+        core,
+        "fetch_history",
+        lambda ticker, period: hist.copy()
+    )
+
+    response = client.get(
+        "/api/stocks/IBM/history",
+        params={"range": "6mo"}
+    )
+
+    assert response.status_code == 200
+
+    bars = response.json()["bars"]
+
+    assert len(bars) == 130
+
+    assert bars[-1]["sma_5"] == pytest.approx(
+        expected_sma_5
+    )

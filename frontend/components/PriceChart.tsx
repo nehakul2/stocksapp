@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AreaSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, createChart,
   type IChartApi, type Time,
@@ -17,6 +17,14 @@ export default function PriceChart({ bars, type, smas }: { bars: Bar[]; type: Ch
   const el = useRef<HTMLDivElement>(null);
   const [theme, setTheme] = useState(0);
   const [hover, setHover] = useState<Bar | null>(null);
+  const validBars = useMemo(
+    () =>
+      bars.filter((b) =>
+        [b.open, b.high, b.low, b.close].every((value) => Number.isFinite(value))
+      ),
+    [bars]
+  );
+
 
   // Rebuild colors when the theme or color-blind setting changes.
   useEffect(() => {
@@ -26,7 +34,7 @@ export default function PriceChart({ bars, type, smas }: { bars: Bar[]; type: Ch
   }, []);
 
   useEffect(() => {
-    if (!el.current || !bars.length) return;
+    if (!el.current || !validBars.length) return;
     const ink = css("--ink"), muted = css("--muted"), rule = css("--rule"), paper = css("--paper");
     const up = css("--up-mark"), down = css("--down-mark"), accent = css("--accent");
 
@@ -39,41 +47,78 @@ export default function PriceChart({ bars, type, smas }: { bars: Bar[]; type: Ch
       crosshair: { mode: CrosshairMode.Normal },
     });
 
-    const times = bars.map((b) => b.date as Time);
+
     let main;
     if (type === "Candles") {
       main = chart.addSeries(CandlestickSeries, { upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false });
-      main.setData(bars.map((b) => ({ time: b.date as Time, open: b.open, high: b.high, low: b.low, close: b.close })));
+      main.setData(validBars.map((b) => ({
+  time: b.date as Time,
+  open: b.open,
+  high: b.high,
+  low: b.low,
+  close: b.close
+})));
     } else if (type === "Area") {
       main = chart.addSeries(AreaSeries, { lineColor: accent, topColor: accent + "40", bottomColor: accent + "00", lineWidth: 2 });
-      main.setData(bars.map((b) => ({ time: b.date as Time, value: b.close })));
+   main.setData(validBars.map((b) => ({
+  time: b.date as Time,
+  value: b.close
+})));
     } else {
       main = chart.addSeries(LineSeries, { color: ink, lineWidth: 2 });
-      main.setData(bars.map((b) => ({ time: b.date as Time, value: b.close })));
+     main.setData(validBars.map((b) => ({
+  time: b.date as Time,
+  value: b.close
+})));
     }
 
     const vol = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "", lastValueVisible: false, priceLineVisible: false });
     chart.priceScale("").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
-    vol.setData(bars.filter((b) => b.volume != null).map((b) => ({ time: b.date as Time, value: b.volume as number, color: (b.close >= b.open ? up : down) + "66" })));
+    vol.setData(
+  validBars
+    .filter((b) => Number.isFinite(b.volume))
+    .map((b) => ({
+      time: b.date as Time,
+      value: b.volume as number,
+      color: (b.close >= b.open ? up : down) + "66"
+    }))
+);
 
     for (const w of SMA_WINDOWS) {
       if (!smas[w]) continue;
       const key = `sma_${w}` as const;
       const s = chart.addSeries(LineSeries, { color: css(SMA_VARS[w]), lineWidth: 2, priceLineVisible: false, lastValueVisible: true, title: `SMA ${w}`, crosshairMarkerVisible: false });
-      s.setData(bars.filter((b) => b[key] != null).map((b) => ({ time: b.date as Time, value: b[key] as number })));
+      s.setData(
+  validBars
+    .filter((b) => Number.isFinite(b[key]))
+    .map((b) => ({
+      time: b.date as Time,
+      value: b[key] as number
+    }))
+);
     }
 
-    const byDate = new Map(bars.map((b) => [b.date, b]));
+    const byDate = new Map(validBars.map((b) => [b.date, b]));
     chart.subscribeCrosshairMove((p) => {
       setHover(typeof p.time === "string" ? byDate.get(p.time) ?? null : null);
     });
     chart.timeScale().fitContent();
-    void times;
+
 
     return () => chart.remove();
-  }, [bars, type, smas, theme]);
+  }, [validBars, type, smas, theme]);
 
-  const shown = hover ?? bars[bars.length - 1];
+  if (validBars.length === 0) {
+  return (
+    <div className="chartbox" role="status">
+      No valid historical price data is currently available.
+    </div>
+  );
+}
+
+  const shown =
+  (hover ? validBars.find((b) => b.date === hover.date) : undefined)
+  ?? validBars[validBars.length - 1];
   return (
     <>
       <div className="readout" aria-live="off">
@@ -84,17 +129,25 @@ export default function PriceChart({ bars, type, smas }: { bars: Bar[]; type: Ch
             <span>High <b>{fmtNum(shown.high)}</b></span>
             <span>Low <b>{fmtNum(shown.low)}</b></span>
             <span>Close <b>{fmtNum(shown.close)}</b></span>
-            <span>Volume <b>{shown.volume != null ? shown.volume.toLocaleString("en-US") : "—"}</b></span>
+            <span>
+  Volume <b>{Number.isFinite(shown.volume)
+    ? shown.volume!.toLocaleString("en-US")
+    : "—"}</b>
+</span>
           </>
         ) : (
           <>
             <span>{shown.date}</span>
             <span>Close <b>{fmtNum(shown.close)}</b></span>
-            <span>Volume <b>{shown.volume != null ? shown.volume.toLocaleString("en-US") : "—"}</b></span>
+            <span>
+  Volume <b>{Number.isFinite(shown.volume)
+    ? shown.volume!.toLocaleString("en-US")
+    : "—"}</b>
+</span>
           </>
         ))}
       </div>
-      <div ref={el} className="chartbox" role="img" aria-label={`Price chart, ${bars.length} trading days`} />
+      <div ref={el} className="chartbox" role="img" aria-label={`Price chart, ${validBars.length} trading days`} />
     </>
   );
 }

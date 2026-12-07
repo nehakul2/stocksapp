@@ -22,6 +22,7 @@ export default function Watchlist() {
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [searchError, setSearchError] = useState("");
   const [ideas, setIdeas] = useState<Map<string, Idea>>(new Map());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -46,11 +47,42 @@ export default function Watchlist() {
   }, [tickers]);
 
   useEffect(() => {
-    if (timer.current) clearTimeout(timer.current);
-    if (q.trim().length < 2) { setHits([]); return; }
-    timer.current = setTimeout(() => { api.search(q.trim()).then((r) => setHits(r.results.slice(0, 6))).catch(() => setHits([])); }, 300);
-    return () => { if (timer.current) clearTimeout(timer.current); };
-  }, [q]);
+  let cancelled = false;
+
+  if (timer.current) clearTimeout(timer.current);
+
+  setSearchError("");
+  setHits([]);
+
+  const query = q.trim();
+
+  if (query.length < 2) return;
+
+  timer.current = setTimeout(async () => {
+    try {
+      const response = await api.search(query);
+
+      if (!cancelled) {
+        setHits(response.results.slice(0, 6));
+      }
+    } catch (e) {
+      if (!cancelled) {
+        setHits([]);
+        setSearchError(
+          "Unable to search for stocks. Please try again."
+        );
+      }
+    }
+  }, 300);
+
+  return () => {
+    cancelled = true;
+
+    if (timer.current) {
+      clearTimeout(timer.current);
+    }
+  };
+}, [q]);
 
   const firing = check?.firing.length ?? 0;
   const byTicker = new Map(rows.map((r) => [r.ticker, r] as const));
@@ -87,7 +119,8 @@ export default function Watchlist() {
             autoCapitalize="none" autoCorrect={false} accessibilityLabel="Search for a stock to add"
             style={{ borderWidth: 1, borderColor: t.rule, backgroundColor: t.card, color: t.ink, borderRadius: 10, padding: 12, fontSize: 16 }}
           />
-          {hits.map((h) => (
+{searchError ? <ErrorText>{searchError}</ErrorText> : null}
+{hits.map((h) => (
             <Pressable key={h.symbol} onPress={async () => { try { await add(h.symbol); setQ(""); setHits([]); } catch (e) { setErr(e instanceof Error ? e.message : "Couldn't add it."); } }}
               style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: t.rule }} accessibilityRole="button" accessibilityLabel={`Add ${h.symbol} ${h.name}`}>
               <Text style={{ color: t.ink, fontWeight: "600" }}>{h.symbol} <Text style={{ color: t.muted, fontWeight: "400" }}>{h.name}</Text></Text>
@@ -106,7 +139,24 @@ export default function Watchlist() {
           <Link href={{ pathname: "/stock/[ticker]", params: { ticker: item } }} asChild>
             <Pressable
               onLongPress={() => Alert.alert(`Remove ${item}?`, "It will also remove any alerts you set on it in this watchlist.", [
-                { text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => { remove(item).catch(() => setErr("Couldn't remove it.")); } },
+                 { text: "Cancel", style: "cancel" },
+{
+  text: "Remove",
+  style: "destructive",
+  onPress: async () => {
+    try {
+      await remove(item);
+    } catch (e) {
+      Alert.alert(
+        `Unable to remove ${item}`,
+        e instanceof Error
+          ? e.message
+          : "Please try again.",
+        [{ text: "OK" }]
+      );
+    }
+  },
+},
               ])}
               accessibilityHint="Opens the stock. Press and hold to remove it from this watchlist."
               style={{ flexDirection: "row", alignItems: "center", paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.rule }}>

@@ -60,7 +60,12 @@ export type Idea = {
 };
 export type Ideas = { items: Idea[]; unavailable: string[]; disclaimer: string };
 
-export type WatchlistDto = { id: number; name: string; tickers: string[] };
+export type WatchlistDto = {
+  id: number;
+  name: string;
+  tickers: string[];
+  version: number;
+};
 export type AlertType = "price_above" | "price_below" | "sma_cross_above" | "sma_cross_below";
 export type AlertRule = { id: number; watchlist_id: number; ticker: string; type: AlertType; value: number; label: string; paused: boolean };
 export type Firing = { alert_id: number; watchlist_id: number; watchlist: string; ticker: string; type: AlertType; message: string; since: string | null };
@@ -125,7 +130,41 @@ export const api = {
   createWatchlist: (token: string, name: string) => authed<WatchlistDto>("/api/watchlists", token, "POST", { name }),
   renameWatchlist: (token: string, id: number, name: string) => authed<WatchlistDto>(`/api/watchlists/${id}`, token, "PATCH", { name }),
   deleteWatchlist: (token: string, id: number) => authed<{ watchlists: WatchlistDto[] }>(`/api/watchlists/${id}`, token, "DELETE"),
-  saveTickers: (token: string, id: number, tickers: string[]) => authed<{ tickers: string[] }>(`/api/watchlists/${id}/tickers`, token, "PUT", { tickers }),
+  saveTickers: async (
+  token: string,
+  id: number,
+  tickers: string[],
+  version: number
+) => {
+  if (!Number.isSafeInteger(version) || version < 1) {
+    throw new Error(
+      "Invalid watchlist version. Please refresh your watchlists."
+    );
+  }
+
+  const saved = await authed<{
+  tickers: string[];
+  version: number;
+}>(
+  `/api/watchlists/${id}/tickers`,
+  token,
+  "PUT",
+  { tickers, version }
+);
+
+if (
+  !Number.isSafeInteger(saved.version) ||
+  saved.version !== version + 1 ||
+  !Array.isArray(saved.tickers) ||
+  !saved.tickers.every((t) => typeof t === "string")
+) {
+  throw new Error(
+    "Unexpected watchlist response. Refresh before retrying."
+  );
+}
+
+return saved;
+},
   alerts: (token: string, id: number) => authed<{ alerts: AlertRule[] }>(`/api/watchlists/${id}/alerts`, token),
   addAlert: (token: string, id: number, ticker: string, type: AlertType, value: number) =>
     authed<AlertRule>(`/api/watchlists/${id}/alerts`, token, "POST", { ticker, type, value }),

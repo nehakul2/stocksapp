@@ -45,9 +45,39 @@ def patch(monkeypatch):
 
 
 def setup_alert(h, typ="price_above", value=105):
-    wid = client.get("/api/watchlists", headers=h).json()["watchlists"][0]["id"]
-    client.put(f"/api/watchlists/{wid}/tickers", headers=h, json={"tickers": ["TGT"]})
-    return client.post(f"/api/watchlists/{wid}/alerts", headers=h, json={"ticker": "TGT", "type": typ, "value": value}).json()["id"]
+    response = client.get("/api/watchlists", headers=h)
+    assert response.status_code == 200
+
+    watchlist = response.json()["watchlists"][0]
+
+    wid = watchlist["id"]
+    version = watchlist["version"]
+
+    response = client.put(
+        f"/api/watchlists/{wid}/tickers",
+        headers=h,
+        json={
+            "tickers": ["TGT"],
+            "version": version
+        }
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["version"] == version + 1
+
+    alert_response = client.post(
+        f"/api/watchlists/{wid}/alerts",
+        headers=h,
+        json={
+            "ticker": "TGT",
+            "type": typ,
+            "value": value
+        }
+    )
+
+    assert alert_response.status_code == 201, alert_response.text
+
+    return alert_response.json()["id"]
 
 
 def sent_to(email):
