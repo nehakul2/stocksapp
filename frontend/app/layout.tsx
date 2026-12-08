@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import ChatLauncher from "@/components/ChatLauncher";
 import Header from "@/components/Header";
+import WatchlistConflict from "@/components/WatchlistConflict";
 import { AlertsProvider } from "@/lib/alerts";
 import { AuthProvider } from "@/lib/auth";
 import { WatchlistProvider } from "@/lib/watchlist";
@@ -22,9 +23,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AuthProvider>
           <WatchlistProvider>
             <AlertsProvider>
-              <Header />
-              <main><div className="wrap">{children}</div></main>
-              <ChatLauncher />
+                <Header />
+<main>
+  <div className="wrap">
+    <WatchlistConflict />
+    {children}
+  </div>
+</main>
+<ChatLauncher />
             </AlertsProvider>
           </WatchlistProvider>
         </AuthProvider>

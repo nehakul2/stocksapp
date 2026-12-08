@@ -99,19 +99,84 @@ def test_summary_needs_login_ownership_and_stocks():
 
 def test_summary_sends_only_facts_counts_usage_and_refunds_on_failure(monkeypatch):
     h = new_user()
-    wid = client.get("/api/watchlists", headers=h).json()["watchlists"][0]["id"]
-    client.put(f"/api/watchlists/{wid}/tickers", headers=h, json={"tickers": ["UP", "DOWN"]})
-    r = client.post(f"/api/watchlists/{wid}/suggestions/summary", headers=h)
-    assert r.status_code == 200 and r.json()["summary"] == "UP looks strongest." and r.json()["usage"]["used"] == 1
-    assert "UP: leans toward buying" in ASKED[0] and "DOWN: leans toward selling" in ASKED[0]
-    monkeypatch.setattr(ai, "ask_claude", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
-    assert client.post(f"/api/watchlists/{wid}/suggestions/summary", headers=h).status_code == 502
-    assert client.get("/api/ai/usage", headers=h).json()["used"] == 1  # the failure was refunded
+
+    response = client.get("/api/watchlists", headers=h)
+    assert response.status_code == 200
+
+    watchlist = response.json()["watchlists"][0]
+    wid = watchlist["id"]
+    version = watchlist["version"]
+
+    response = client.put(
+        f"/api/watchlists/{wid}/tickers",
+        headers=h,
+        json={
+            "tickers": ["UP", "DOWN"],
+            "version": version
+        }
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["tickers"] == ["UP", "DOWN"]
+    assert response.json()["version"] == version + 1
+
+    r = client.post(
+        f"/api/watchlists/{wid}/suggestions/summary",
+        headers=h
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"] == "UP looks strongest."
+    assert r.json()["usage"]["used"] == 1
+
+    assert "UP: leans toward buying" in ASKED[0]
+    assert "DOWN: leans toward selling" in ASKED[0]
+
+    monkeypatch.setattr(
+        ai,
+        "ask_claude",
+        lambda *a, **k: (_ for _ in ()).throw(
+            RuntimeError("down")
+        )
+    )
+
+    assert client.post(
+        f"/api/watchlists/{wid}/suggestions/summary",
+        headers=h
+    ).status_code == 502
+
+    # Verify that the failed AI request was refunded.
+    assert client.get(
+        "/api/ai/usage", headers=h
+    ).json()["used"] == 1
 
 
 def test_summary_without_server_key_is_a_clear_503(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
+
     h = new_user()
-    wid = client.get("/api/watchlists", headers=h).json()["watchlists"][0]["id"]
-    client.put(f"/api/watchlists/{wid}/tickers", headers=h, json={"tickers": ["UP"]})
-    assert client.post(f"/api/watchlists/{wid}/suggestions/summary", headers=h).status_code == 503
+
+    response = client.get("/api/watchlists", headers=h)
+    assert response.status_code == 200
+
+    watchlist = response.json()["watchlists"][0]
+    wid = watchlist["id"]
+    version = watchlist["version"]
+
+    response = client.put(
+        f"/api/watchlists/{wid}/tickers",
+        headers=h,
+        json={
+            "tickers": ["UP"],
+            "version": version
+        }
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["tickers"] == ["UP"]
+    assert response.json()["version"] == version + 1
+
+    assert client.post(
+        f"/api/watchlists/{wid}/suggestions/summary",
+        headers=h
+    ).status_code == 503

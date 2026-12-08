@@ -5,8 +5,8 @@ from datetime import date, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -94,22 +94,58 @@ def name_taken(lists_: list, name: str, skip_id=None) -> bool:
 
 
 def watchlist_json(db: Session, wl: Watchlist) -> dict:
-    return {"id": wl.id, "name": wl.name, "tickers": tickers_of(db, wl.id)}
+    return {
+        "id": wl.id,
+        "name": wl.name,
+        "tickers": tickers_of(db, wl.id),
+        "version": wl.version
+    }
 
-
-def set_tickers(db: Session, wl: Watchlist, raw: list) -> list:
+def set_tickers(
+    db: Session,
+    wl: Watchlist,
+    raw: list,
+    expected_version: int
+) -> dict:
     tickers = list(dict.fromkeys(core.normalize_ticker(t) for t in raw if t.strip()))
     if len(tickers) > MAX_TICKERS:
         raise HTTPException(400, f"A watchlist can hold at most {MAX_TICKERS} tickers.")
+
+    stmt = (
+        update(Watchlist)
+        .where(
+            Watchlist.id == wl.id,
+            Watchlist.user_id == wl.user_id,
+            Watchlist.version == expected_version
+        )
+        .values(version=Watchlist.version + 1)
+        .returning(Watchlist.version)
+    )
+
+    new_version = db.execute(stmt).scalar_one_or_none()
+
+    if new_version is None:
+        db.rollback()
+        raise HTTPException(
+            409,
+            "Watchlist has been modified. Please refresh and retry."
+        )
+
     db.query(WatchlistTicker).filter(WatchlistTicker.watchlist_id == wl.id).delete()
     for i, t in enumerate(tickers):
         db.add(WatchlistTicker(watchlist_id=wl.id, ticker=t, position=i))
+
     # Alerts on tickers that were removed no longer mean anything.
     gone = list(db.scalars(select(Alert.id).where(Alert.watchlist_id == wl.id, Alert.ticker.notin_(tickers or [""]))))
     drop_alert_extras(db, gone)
     db.query(Alert).filter(Alert.watchlist_id == wl.id, Alert.ticker.notin_(tickers or [""])).delete(synchronize_session=False)
     db.commit()
-    return tickers
+
+    return {
+        "tickers": tickers,
+        "version": new_version
+    }
+
 
 
 # ------------------------------------------------------------------ watchlists
@@ -119,6 +155,7 @@ class NameBody(BaseModel):
 
 class TickersBody(BaseModel):
     tickers: list[str]
+    version: int = Field(..., ge=1, strict=True)
 
 
 @router.get("/api/watchlists")
@@ -173,21 +210,46 @@ def delete_watchlist(watchlist_id: int, user: User = Depends(auth.current_user),
 
 
 @router.put("/api/watchlists/{watchlist_id}/tickers")
-def put_tickers(watchlist_id: int, body: TickersBody, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+def put_tickers(
+    watchlist_id: int,
+    body: TickersBody,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_db)
+):
     wl = get_owned(db, user, watchlist_id)
-    return {"tickers": set_tickers(db, wl, body.tickers)}
+
+    return set_tickers(
+        db,
+        wl,
+        body.tickers,
+        body.version
+    )
 
 
 # The original single-list endpoints keep working: they read and write the first watchlist.
 @router.get("/api/watchlist")
 def legacy_get(user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
-    return {"tickers": tickers_of(db, ensure_watchlists(db, user)[0].id)}
+    wl = ensure_watchlists(db, user)[0]
 
+    return {
+        "tickers": tickers_of(db, wl.id),
+        "version": wl.version
+    }
 
 @router.put("/api/watchlist")
-def legacy_put(body: TickersBody, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
-    return {"tickers": set_tickers(db, ensure_watchlists(db, user)[0], body.tickers)}
+def legacy_put(
+    body: TickersBody,
+    user: User = Depends(auth.current_user),
+    db: Session = Depends(get_db)
+):
+    wl = ensure_watchlists(db, user)[0]
 
+    return set_tickers(
+        db,
+        wl,
+        body.tickers,
+        body.version
+    )
 
 # ------------------------------------------------------------------ alerts
 class AlertBody(BaseModel):

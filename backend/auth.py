@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from db import User, get_db
+from config import is_managed_environment
 
 TOKEN_DAYS = 30
 MIN_PASSWORD = 8
@@ -23,11 +24,16 @@ _bearer = HTTPBearer(auto_error=False)
 
 def secret_key() -> str:
     key = os.environ.get("SECRET_KEY")
-    if key:
+
+    if key and key.strip():
         return key
-    if os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("REQUIRE_SECRET_KEY"):
-        raise RuntimeError("SECRET_KEY must be set in production.")
-    return "dev-only-secret-change-me-0123456789abcdef"  # local development only
+
+    if is_managed_environment() or os.environ.get("REQUIRE_SECRET_KEY"):
+        raise RuntimeError(
+            "SECRET_KEY must be set in a managed environment."
+        )
+
+    return "dev-only-secret-change-me-0123456789abcdef"
 
 
 def normalize_email(email: str) -> str:

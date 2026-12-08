@@ -61,8 +61,27 @@ def ask(h, question="Why is it moving?", **extra):
 
 
 def make_lists(h):
-    wid = client.get("/api/watchlists", headers=h).json()["watchlists"][0]["id"]
-    client.put(f"/api/watchlists/{wid}/tickers", headers=h, json={"tickers": ["WMT"]})
+    response = client.get("/api/watchlists", headers=h)
+    assert response.status_code == 200
+
+    watchlist = response.json()["watchlists"][0]
+
+    wid = watchlist["id"]
+    version = watchlist["version"]
+
+    response = client.put(
+        f"/api/watchlists/{wid}/tickers",
+        headers=h,
+        json={
+            "tickers": ["WMT"],
+            "version": version
+        }
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["tickers"] == ["WMT"]
+    assert response.json()["version"] == version + 1
+
     return wid
 
 

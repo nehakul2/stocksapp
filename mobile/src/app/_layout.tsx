@@ -4,6 +4,7 @@ import { ActivityIndicator, View } from "react-native";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { DataProvider } from "@/lib/data";
 import { useTheme } from "@/lib/theme";
+import WatchlistConflict from "@/components/WatchlistConflict";
 
 function Routes() {
   const { token, ready } = useAuth();
@@ -31,6 +32,7 @@ export default function RootLayout() {
       <DataProvider>
         <StatusBar style="auto" />
         <Routes />
+        <WatchlistConflict />
       </DataProvider>
     </AuthProvider>
   );

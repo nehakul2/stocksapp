@@ -28,7 +28,8 @@ from contextlib import asynccontextmanager
 import ai
 import auth
 import core
-from db import User, get_db, init_db
+from db import User, get_db, init_db, validate_schema_revision
+from config import is_managed_environment
 import chat
 import notify
 import suggest
@@ -36,9 +37,16 @@ from lists import router as lists_router
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Runs once when the server starts: make sure the tables exist, then start the
-    background checker that sends alert emails."""
-    init_db()
+    """Validate configuration and database readiness
+    before starting the background alert scheduler."""
+
+    auth.secret_key()
+
+    if is_managed_environment():
+        validate_schema_revision()
+    else:
+        init_db()
+
     notify.start_scheduler()
     yield
 
@@ -211,7 +219,20 @@ def stock_history(ticker: str, range: str = "6mo"):
         raise HTTPException(400, f"range must be one of {list(RANGES)}")
     ticker = core.normalize_ticker(ticker)
     fetch_period, days = RANGES[range]
-    hist = core.add_smas(load_history(ticker, fetch_period)).tail(days)
+    hist = load_history(ticker, fetch_period)
+
+        # Exclude records with missing or non-finite OHLC prices.
+    ohlc_cols = ["Open", "High", "Low", "Close"]
+    valid_ohlc = np.isfinite(hist[ohlc_cols]).all(axis=1)
+    hist = hist.loc[valid_ohlc].copy()
+
+    if hist.empty:
+        raise HTTPException(
+             422,
+            f"No valid historical price data available for {ticker}."
+            )
+
+    hist = core.add_smas(hist).tail(days)
     cols = ["Open", "High", "Low", "Close", "Volume"] + [f"SMA_{w}" for w in core.SMA_WINDOWS]
     rows = []
     for ts, r in hist.iterrows():
