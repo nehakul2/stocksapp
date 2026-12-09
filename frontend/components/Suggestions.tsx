@@ -102,7 +102,7 @@ export default function Suggestions() {
 
             {data.unavailable.length > 0 && (
               <p className="fine">
-                No idea for {data.unavailable.join(", ")}: not enough price history, or the data didn&rsquo;t load.
+                No idea for {data.unavailable.join(", ")}: price data is insufficient, invalid, stale, or unavailable.
               </p>
             )}
 
@@ -112,7 +112,7 @@ export default function Suggestions() {
                   <button
                     className="go"
                     onClick={summarise}
-                    disabled={busy}
+                    disabled={busy || data.items.length === 0}
                   >
                     {busy ? "Writing…" : "Summarise this watchlist"}
                   </button>

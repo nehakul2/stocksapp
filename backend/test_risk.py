@@ -109,3 +109,176 @@ def test_label_follows_how_much_it_swings_not_beta(monkeypatch):
     r = core.risk_stats("RANDOM")
     assert abs(r["beta"]) < 0.6
     assert r["label"] == "more volatile than the market"
+
+@pytest.mark.parametrize(
+    "invalid_price",
+    [np.nan, np.inf, -np.inf, 0.0, -100.0],
+    ids=["nan", "positive_inf", "negative_inf", "zero", "negative"],
+)
+def test_daily_returns_excludes_invalid_prices(
+    monkeypatch, invalid_price
+):
+    df = series([1.0, -1.0])
+
+    invalid_date = df.index[-10]
+    following_date = df.index[-9]
+
+    df.loc[invalid_date, "Close"] = invalid_price
+
+    monkeypatch.setattr(
+        core,
+        "fetch_history",
+        lambda t, p: df.copy(),
+    )
+
+    returns = core._daily_returns("TEST")
+
+    assert len(returns) >= 60
+
+    assert np.isfinite(returns.to_numpy()).all()
+
+    assert invalid_date not in returns.index
+    assert following_date not in returns.index
+
+    assert np.allclose(
+        np.abs(returns.to_numpy()),
+        0.01,
+    )
+
+@pytest.mark.parametrize(
+    "invalid_price",
+    [np.nan, np.inf, -np.inf, 0.0, -100.0],
+    ids=["nan", "positive_inf", "negative_inf", "zero", "negative"],
+)
+def test_risk_stats_invalid_closing_prices(
+    monkeypatch, invalid_price
+):
+    df = series([1.0, -1.0])
+
+    df.iloc[-10, df.columns.get_loc("Close")] = invalid_price
+
+    original_fetch = core.fetch_history
+
+    monkeypatch.setattr(
+        core,
+        "fetch_history",
+        lambda t, p: (
+            df.copy() if t == "TEST"
+            else original_fetch(t, p)
+        ),
+    )
+
+    result = core.risk_stats("TEST")
+
+    for field in [
+        "volatility_pct",
+        "typical_day_pct",
+        "max_drawdown_pct",
+        "from_high_pct",
+    ]:
+        assert np.isfinite(result[field]), field
+
+    assert np.isfinite(result["worst_day"]["pct"])
+
+    assert result["volatility_pct"] >= 0
+
+    assert -100 < result["max_drawdown_pct"] <= 0
+
+    assert -100 < result["from_high_pct"] <= 0
+
+    assert result["max_drawdown_pct"] > -10
+
+    assert result["from_high_pct"] > -10
+
+    for line in result["lines"]:
+        assert "nan" not in line.lower()
+        assert "inf" not in line.lower()
+
+@pytest.mark.parametrize(
+    "invalid_return",
+    [np.nan, np.inf, -np.inf],
+    ids=["nan", "positive_inf", "negative_inf"],
+)
+def test_risk_stats_invalid_market_returns(
+    monkeypatch, invalid_return
+):
+    original_returns = core._daily_returns
+
+    market_returns = original_returns(
+        core.MARKET_TICKER
+    ).copy()
+
+    market_returns.iloc[-1] = invalid_return
+
+    monkeypatch.setattr(
+        core,
+        "_daily_returns",
+        lambda t: (
+            market_returns.copy()
+            if t == core.MARKET_TICKER
+            else original_returns(t)
+        ),
+    )
+
+    result = core.risk_stats("WILD")
+
+    assert np.isfinite(result["volatility_pct"])
+    assert result["volatility_pct"] > 0
+
+    assert result["label"] == "unknown"
+    assert result["market_volatility_pct"] is None
+    assert result["beta"] is None
+
+
+@pytest.mark.parametrize(
+    "invalid_return",
+    [np.nan, np.inf, -np.inf],
+    ids=["nan", "positive_inf", "negative_inf"],
+)
+def test_risk_stats_rejects_invalid_stock_returns(
+    monkeypatch, invalid_return
+):
+    original_returns = core._daily_returns
+
+    stock_returns = original_returns("WILD").copy()
+    stock_returns.iloc[-1] = invalid_return
+
+    monkeypatch.setattr(
+        core,
+        "_daily_returns",
+        lambda t: (
+            stock_returns.copy()
+            if t == "WILD"
+            else original_returns(t)
+        ),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Invalid stock returns",
+    ):
+        core.risk_stats("WILD")
+
+
+def test_risk_stats_rejects_nonfinite_metrics(monkeypatch):
+    original_returns = core._daily_returns
+
+    stock_returns = original_returns("WILD").copy()
+    stock_returns.iloc[-1] = 1e308
+
+    monkeypatch.setattr(
+        core,
+        "_daily_returns",
+        lambda t: (
+            stock_returns.copy()
+            if t == "WILD"
+            else original_returns(t)
+        ),
+    )
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        with pytest.raises(
+            ValueError,
+            match="Invalid calculated risk metrics",
+        ):
+            core.risk_stats("WILD")
