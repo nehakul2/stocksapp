@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { setupMockApi } from "./helpers/mock-api";
+import { mockIdeas } from "./helpers/mock-market-data";
 
 test.use({ serviceWorkers: "block" });
 
@@ -267,10 +268,16 @@ test("PW-UX-06: AI summary retained after collapse and expand", async ({ page })
       summaryRequests++;
     }
   });
+const summaryButton = ideasContent.getByRole("button", {
+  name: "Summarise this watchlist",
+  exact: true,
+});
 
+await expect(summaryButton).toBeHidden();
   // Expand Ideas.
   await ideasToggle.click();
   await expect(ideasContent).toBeVisible();
+  await expect(summaryButton).toBeVisible();
 
   // Generate the AI summary.
   await ideasContent.getByRole("button", {
@@ -300,4 +307,55 @@ test("PW-UX-06: AI summary retained after collapse and expand", async ({ page })
 
   // Verify no additional AI request was triggered.
   expect(summaryRequests).toBe(1);
+});
+
+test("PW-UX-07: AI summary disabled when no valid ideas exist", async ({ page }) => {
+  await setupMockApi(page, {
+    ideas: {
+      ...mockIdeas,
+      items: [],
+      unavailable: ["AAPL", "MSFT"],
+    },
+  });
+
+  let summaryRequests = 0;
+
+  page.on("request", (request) => {
+    if (
+      new URL(request.url()).pathname.endsWith(
+        "/suggestions/summary"
+      ) &&
+      request.method() === "POST"
+    ) {
+      summaryRequests++;
+    }
+  });
+
+  await page.reload();
+
+  const ideasToggle = page.locator(
+    'button[aria-controls="ideas-content"]'
+  );
+
+  const ideasContent = page.locator("#ideas-content");
+
+  await ideasToggle.click();
+  await expect(ideasContent).toBeVisible();
+
+  await expect(
+    ideasContent.getByText(
+      "No idea for AAPL, MSFT: price data is insufficient, invalid, stale, or unavailable.",
+      { exact: true }
+    )
+  ).toBeVisible();
+
+  const summaryButton = ideasContent.getByRole("button", {
+    name: "Summarise this watchlist",
+    exact: true,
+  });
+
+  await expect(summaryButton).toBeVisible();
+  await expect(summaryButton).toBeDisabled();
+
+  expect(summaryRequests).toBe(0);
 });

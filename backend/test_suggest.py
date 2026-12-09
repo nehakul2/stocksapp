@@ -16,7 +16,7 @@ _n = [0]
 
 def frame(closes):
     c = np.asarray(closes, dtype=float)
-    return pd.DataFrame({"Close": c, "Open": c, "High": c, "Low": c, "Volume": 1e6}, index=pd.date_range("2025-01-01", periods=len(c)))
+    return pd.DataFrame({"Close": c, "Open": c, "High": c, "Low": c, "Volume": 1e6}, index=pd.date_range(end="2025-12-31", periods=len(c)))
 
 
 def steady(daily_pct, n=300, start=100.0):
@@ -34,6 +34,11 @@ ASKED = []
 
 @pytest.fixture(autouse=True)
 def patch(monkeypatch):
+    monkeypatch.setattr(
+        core,
+        "_recommendation_today",
+        lambda: pd.Timestamp("2025-12-31").date(),
+    )
     DATA.clear(); ASKED.clear()
     DATA.update({"UP": steady(0.3), "DOWN": steady(-0.3), "FLAT": mixed(), "SHORT": steady(0.3, n=100), "^GSPC": steady(0.05)})
     monkeypatch.setattr(core, "fetch_history", lambda t, p: DATA[t] if t in DATA else (_ for _ in ()).throw(ValueError("no data")))
@@ -180,3 +185,189 @@ def test_summary_without_server_key_is_a_clear_503(monkeypatch):
         f"/api/watchlists/{wid}/suggestions/summary",
         headers=h
     ).status_code == 503
+
+
+def test_endpoint_isolates_invalid_price_history():
+    DATA["INVALID"] = frame(np.full(300, np.nan))
+
+    response = client.get(
+        "/api/suggestions?tickers=UP,INVALID,DOWN"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert [i["ticker"] for i in data["items"]] == [
+        "UP", "DOWN"
+    ]
+
+    assert data["unavailable"] == ["INVALID"]
+
+    assert [i["action"] for i in data["items"]] == [
+        "buy", "sell"
+    ]
+
+
+def test_endpoint_all_recommendations_unavailable():
+    DATA["INVALID"] = frame(np.full(300, np.nan))
+
+    DATA["STALE"] = steady(0.3)
+    DATA["STALE"].index = (
+        DATA["STALE"].index - pd.Timedelta(days=30)
+    )
+
+    response = client.get(
+        "/api/suggestions?tickers=INVALID,STALE,NOPE"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["items"] == []
+
+    assert data["unavailable"] == [
+        "INVALID", "STALE", "NOPE"
+    ]
+
+    assert "not advice" in data["disclaimer"]
+
+def test_summary_discloses_unavailable_stocks():
+    DATA["INVALID"] = frame(np.full(300, np.nan))
+
+    h = new_user()
+
+    response = client.get("/api/watchlists", headers=h)
+    assert response.status_code == 200
+
+    watchlist = response.json()["watchlists"][0]
+    wid = watchlist["id"]
+
+    response = client.put(
+        f"/api/watchlists/{wid}/tickers",
+        headers=h,
+        json={
+            "tickers": ["UP", "INVALID", "DOWN"],
+            "version": watchlist["version"],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+
+    response = client.post(
+        f"/api/watchlists/{wid}/suggestions/summary",
+        headers=h,
+    )
+
+    assert response.status_code == 200, response.text
+    assert len(ASKED) == 1
+
+    prompt = ASKED[0]
+
+    assert "UP: leans toward buying" in prompt
+    assert "DOWN: leans toward selling" in prompt
+
+    assert "INVALID: leans toward" not in prompt
+    assert "Unavailable stocks: INVALID" in prompt
+
+    summary = response.json()["summary"]
+
+    assert summary.startswith(
+        "Partial summary: recommendations unavailable "
+        "for INVALID."
+    )
+
+    assert "UP looks strongest." in summary
+
+    assert response.json()["usage"]["used"] == 1
+
+def test_summary_all_unavailable_does_not_consume_usage():
+    DATA["INVALID"] = frame(np.full(300, np.nan))
+
+    DATA["STALE"] = steady(0.3)
+    DATA["STALE"].index = (
+        DATA["STALE"].index - pd.Timedelta(days=30)
+    )
+
+    h = new_user()
+
+    response = client.get("/api/watchlists", headers=h)
+    assert response.status_code == 200
+
+    watchlist = response.json()["watchlists"][0]
+    wid = watchlist["id"]
+
+    response = client.put(
+        f"/api/watchlists/{wid}/tickers",
+        headers=h,
+        json={
+            "tickers": ["INVALID", "STALE"],
+            "version": watchlist["version"],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+
+    usage_before = client.get(
+        "/api/ai/usage", headers=h
+    ).json()["used"]
+
+    response = client.post(
+        f"/api/watchlists/{wid}/suggestions/summary",
+        headers=h,
+    )
+
+    assert response.status_code == 502
+    assert "Couldn't load price data" in response.json()["detail"]
+
+    # Claude must not be invoked.
+    assert ASKED == []
+
+    usage_after = client.get(
+        "/api/ai/usage", headers=h
+    ).json()["used"]
+
+    # The user's AI allowance must remain unchanged.
+    assert usage_after == usage_before
+
+def test_unavailable_price_data_is_logged(caplog):
+    DATA["INVALID"] = frame(np.full(300, np.nan))
+
+    with caplog.at_level("WARNING"):
+        response = client.get(
+            "/api/suggestions?tickers=UP,INVALID"
+        )
+
+    assert response.status_code == 200
+    assert response.json()["unavailable"] == ["INVALID"]
+
+    assert any(
+        record.levelname == "WARNING"
+        and "INVALID" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_unexpected_recommendation_error_is_logged(
+    monkeypatch, caplog
+):
+    def fail(ticker):
+        raise RuntimeError("Simulated internal failure")
+
+    monkeypatch.setattr(core, "suggest", fail)
+
+    with caplog.at_level("ERROR"):
+        response = client.get(
+            "/api/suggestions?tickers=UP"
+        )
+
+    assert response.status_code == 200
+    assert response.json()["unavailable"] == ["UP"]
+
+    assert any(
+        record.levelname == "ERROR"
+        and "UP" in record.getMessage()
+        and record.exc_info is not None
+        for record in caplog.records
+    )

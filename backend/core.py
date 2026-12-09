@@ -674,23 +674,50 @@ TRADING_DAYS = 252
 
 
 def _daily_returns(ticker: str) -> pd.Series:
-    """Daily % returns for the last year, indexed by calendar date (no time zone)."""
-    close = fetch_history(ticker, "2y")["Close"].dropna()
+    """Daily returns between adjacent valid closing prices."""
+    close = fetch_history(ticker, "2y")["Close"].copy()
+
+    # Preserve record positions while masking invalid prices.
+    valid = np.isfinite(close) & (close > 0)
+    close = close.where(valid, np.nan)
+
     idx = pd.DatetimeIndex(close.index)
     if idx.tz is not None:
         idx = idx.tz_localize(None)
-    close = pd.Series(close.to_numpy(dtype=float), index=idx.normalize())
-    return close.pct_change().dropna().tail(TRADING_DAYS)
+
+    close = pd.Series(
+        close.to_numpy(dtype=float),
+        index=idx.normalize(),
+    )
+
+    # Do not forward-fill or bridge invalid closing prices.
+    returns = close.pct_change(fill_method=None)
+
+    # Exclude invalid calculated returns.
+    returns = returns.where(np.isfinite(returns)).dropna()
+
+    return returns.tail(TRADING_DAYS)
+
 
 
 def risk_stats(ticker: str) -> dict:
     """How bumpy the ride has been over the past year, in numbers a beginner can read.
     Everything here is arithmetic on price history; nothing is predicted."""
     t = ticker.upper()
-    close = fetch_history(t, "2y")["Close"].dropna().tail(TRADING_DAYS + 1)
+    close = fetch_history(t, "2y")["Close"]
+
+    # Exclude invalid prices before calculating risk metrics.
+    valid = np.isfinite(close) & (close > 0)
+    close = close.loc[valid].tail(TRADING_DAYS + 1)
+
+    if len(close) < 61:
+        raise ValueError("Not enough valid price history to describe the risk.")
     rets = _daily_returns(t)
     if len(rets) < 60:
         raise ValueError("Not enough price history to describe the risk.")
+
+    if not np.isfinite(rets.to_numpy()).all():
+        raise ValueError("Invalid stock returns.")
     vol = float(rets.std() * np.sqrt(TRADING_DAYS) * 100)
     typical = float(rets.abs().mean() * 100)
     worst_date, worst = rets.idxmin(), float(rets.min() * 100)
@@ -699,15 +726,46 @@ def risk_stats(ticker: str) -> dict:
     max_dd = float((values / peak - 1).min() * 100)
     from_high = float((values[-1] / values.max() - 1) * 100)
 
+    # Reject invalid mandatory metrics before building the response.
+    metrics = (vol, typical, worst, max_dd, from_high)
+
+    if not all(np.isfinite(value) for value in metrics):
+        raise ValueError("Invalid calculated risk metrics.")
+
     market_vol = beta = None
     try:
         mrets = _daily_returns(MARKET_TICKER)
-        market_vol = float(mrets.std() * np.sqrt(TRADING_DAYS) * 100)
-        both = pd.concat([rets, mrets], axis=1, join="inner").dropna()
-        if len(both) >= 60 and both.iloc[:, 1].var() > 0:
-            beta = float(both.iloc[:, 0].cov(both.iloc[:, 1]) / both.iloc[:, 1].var())
+
+        if len(mrets) < 60 or not np.isfinite(mrets.to_numpy()).all():
+            raise ValueError("Invalid market benchmark returns.")
+
+        candidate_vol = float(
+            mrets.std() * np.sqrt(TRADING_DAYS) * 100
+        )
+
+        if not np.isfinite(candidate_vol) or candidate_vol <= 0:
+            raise ValueError("Invalid market benchmark volatility.")
+
+        market_vol = candidate_vol
+
+        both = pd.concat(
+            [rets, mrets], axis=1, join="inner"
+        ).dropna()
+
+        if len(both) >= 60:
+            market_variance = float(both.iloc[:, 1].var())
+
+            if np.isfinite(market_variance) and market_variance > 0:
+                candidate_beta = float(
+                    both.iloc[:, 0].cov(both.iloc[:, 1])
+                    / market_variance
+                )
+
+                if np.isfinite(candidate_beta):
+                    beta = candidate_beta
+
     except Exception:
-        pass
+        market_vol = beta = None
 
     # The label is about how much the price swings compared with the market. Beta (how closely it
     # follows the market) is shown separately, because a stock can swing a lot without following it.
@@ -824,36 +882,110 @@ def _rsi(close: pd.Series, n: int = 14):
     return float(100 - 100 / (1 + gains / losses))
 
 
+def _recommendation_today():
+    """Reference date for recommendation freshness validation."""
+    return datetime.now().date()
+
+
 @st_cache(900)
 def suggest(ticker: str) -> dict:
     """A plain buy / hold / sell idea for one stock from price trend, momentum and stretch.
     Every point added or taken away comes with its reason, so the label can be checked.
     Raises ValueError when there isn't enough history."""
     t = ticker.upper()
-    hist = add_smas(fetch_history(t, "2y"))
-    close = hist["Close"].dropna()
-    if len(close) < 210:
-        raise ValueError("Not enough price history for an idea.")
+    hist = fetch_history(t, "2y")
+
+    # Remove invalid closing prices before calculating indicators.
+    valid_close = (
+        np.isfinite(hist["Close"])
+        & (hist["Close"] > 0)
+    )
+
+    # Check the latest records before removing invalid prices.
+    latest_incomplete = (
+        len(valid_close) > 0
+        and not bool(valid_close.iloc[-1])
+    )
+
+    multiple_trailing_invalid = (
+        len(valid_close) >= 2
+        and not bool(valid_close.iloc[-2:].any())
+    )
+
+    hist = hist.loc[valid_close].copy()
+
+    if len(hist) < 210:
+        raise ValueError("Not enough valid price history for an idea.")
+
+    if multiple_trailing_invalid:
+        raise ValueError("Recent price data is incomplete.")
+
+    # Validate freshness using the latest valid closing date.
+    latest_date = pd.Timestamp(hist.index[-1]).date()
+    age_days = (_recommendation_today() - latest_date).days
+
+    if age_days < 0:
+        raise ValueError("Future-dated price data.")
+
+    if age_days > 7:
+        raise ValueError("Price data is too old for an idea.")
+
+    # Calculate moving averages using only valid price records.
+    hist = add_smas(hist)
+    close = hist["Close"]
+
     last = float(close.iloc[-1])
-    sma50, sma200 = float(hist["SMA_50"].iloc[-1]), float(hist["SMA_200"].iloc[-1])
+    sma50 = float(hist["SMA_50"].iloc[-1])
+    sma200 = float(hist["SMA_200"].iloc[-1])
+
+    # Validate indicators before calculating recommendation scores.
+    if not all(
+        np.isfinite(value) and value > 0
+        for value in (last, sma50, sma200)
+    ):
+        raise ValueError("Invalid price indicators for an idea.")
+
+    # Validate the calculated long-term trend percentage.
+    trend_pct = (last / sma200 - 1) * 100
+
+    if not np.isfinite(trend_pct):
+        raise ValueError("Invalid long-term trend indicator.")
+
     score, good, bad, cautions = 0, [], [], []
+
+    if age_days >= 4:
+        cautions.append(
+            f"Price data is stale. The latest valid closing "
+            f"price is {age_days} calendar days old "
+            f"({latest_date.isoformat()})."
+        )
+
+    if latest_incomplete:
+        cautions.append(
+            "The latest price record is incomplete. "
+            "This idea uses the most recent valid closing price."
+        )
 
     # Long-term trend: the 200-day average counts most.
     if last > sma200:
-        score += 2; good.append(f"Price is above its 200-day average ({(last / sma200 - 1) * 100:+.0f}%), a sign of a healthy long-term uptrend.")
-    else:
-        score -= 2; bad.append(f"Price is below its 200-day average ({(last / sma200 - 1) * 100:+.0f}%), a sign the long-term trend is weak.")
+        score += 2; good.append(f"Price is above its 200-day average ({trend_pct:+.0f}%), a sign of a healthy long-term uptrend.")
+    elif last < sma200:
+        score -= 2; bad.append(f"Price is below its 200-day average ({trend_pct:+.0f}%), a sign the long-term trend is weak.")
     if sma50 > sma200:
         score += 1; good.append("The 50-day average is above the 200-day average.")
-    else:
+    elif sma50 < sma200:
         score -= 1; bad.append("The 50-day average is below the 200-day average.")
     if last > sma50:
         score += 1; good.append("Price is above its 50-day average, so the recent trend is up.")
-    else:
+    elif last < sma50:
         score -= 1; bad.append("Price is below its 50-day average, so the recent trend is down.")
 
     # Momentum over about three months.
     ret3 = float(last / close.iloc[-64] - 1) * 100 if len(close) > 64 else 0.0
+
+    # Reject invalid momentum before calculating its score.
+    if not np.isfinite(ret3):
+        raise ValueError("Invalid momentum indicator.")
     if ret3 >= 10:
         score += 1; good.append(f"Up {ret3:.0f}% over the past three months.")
     elif ret3 <= -10:
@@ -861,7 +993,13 @@ def suggest(ticker: str) -> dict:
 
     # Stretch: a stock that has run too far, too fast often cools off; a heavy selloff sometimes bounces.
     rsi = _rsi(close)
-    if rsi is not None:
+
+    # Only valid RSI values may influence recommendation scoring.
+    if (
+        rsi is not None
+        and np.isfinite(rsi)
+        and 0 <= rsi <= 100
+    ):
         if rsi >= 75:
             score -= 1; cautions.append(f"RSI is {rsi:.0f}, which means it has risen very fast lately. Moves like that often cool off.")
         elif rsi <= 30:
@@ -875,7 +1013,15 @@ def suggest(ticker: str) -> dict:
 
     try:
         r = risk_stats(t)
-        if r["label"] == "more volatile than the market":
+        volatility = r.get("volatility_pct")
+
+        # Only include valid volatility values in cautions.
+        if (
+            r["label"] == "more volatile than the market"
+            and volatility is not None
+            and np.isfinite(volatility)
+            and volatility >= 0
+        ):
             cautions.append(f"Its price swings more than the market ({r['volatility_pct']:.0f}% a year), so expect bigger ups and downs.")
     except Exception:
         pass

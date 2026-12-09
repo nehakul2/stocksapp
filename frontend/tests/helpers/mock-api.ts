@@ -10,7 +10,10 @@ import {
   mockAiSummary,
 } from "./mock-market-data";
 
-export async function setupMockApi(page: Page) {
+export async function setupMockApi(
+  page: Page,
+  options: { ideas?: typeof mockIdeas } = {}
+) {
   await page.addInitScript((token) => {
     localStorage.setItem("auth.token", token);
   }, mockToken);
@@ -30,7 +33,7 @@ export async function setupMockApi(page: Page) {
     } else if (path === "/api/attention" && method === "GET") {
       body = mockAttention;
     } else if (path === "/api/suggestions" && method === "GET") {
-      body = mockIdeas;
+      body = options.ideas ?? mockIdeas;
     } else if (
       path === `/api/watchlists/${mockWatchlist.id}/suggestions/summary` &&
       method === "POST"

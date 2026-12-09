@@ -35,7 +35,18 @@ def build(tickers: list) -> dict:
     for t in tickers:
         try:
             items.append(core.suggest(t))
+        except ValueError as exc:
+            ai.log.warning(
+                "Recommendation unavailable for %s: %s",
+                t, exc,
+            )
+            unavailable.append(t)
+
         except Exception:
+            ai.log.exception(
+                "Unexpected recommendation error for %s",
+                t,
+            )
             unavailable.append(t)
     items.sort(key=lambda i: (ORDER[i["action"]], -abs(i["score"]), i["ticker"]))
     return {"items": items, "unavailable": unavailable, "disclaimer": core.SUGGEST_DISCLAIMER}
@@ -74,12 +85,22 @@ def summary(
         if i["cautions"]:
             line += " Caution: " + " ".join(i["cautions"])
         facts.append(line)
+    # Tell the AI when recommendation coverage is incomplete.
+    if data["unavailable"]:
+        facts.append(
+            "Unavailable stocks: "
+            + ", ".join(data["unavailable"])
+        )
+
     prompt = (
         "You are a plain-English markets explainer for a casual retail investor, not a financial advisor. "
         f"Below are rule-based trend ideas for the stocks in their watchlist \"{wl.name}\".\n\n<data>\n"
         + "\n".join(facts) + "\n</data>\n\n"
         "Write 3-5 short sentences that tie these together for the whole watchlist: which stocks look strongest, "
         "which look weakest, and the main things to be careful about (such as earnings soon, or stocks that swing a lot). "
+        "If any stocks are unavailable, explicitly state that "
+        "the summary covers only stocks with available recommendations. "
+        "Do not infer trends or recommendations for unavailable stocks. "
         "Use only the facts above and invent nothing. Do not give price targets or promise outcomes, and say these are "
         "ideas from simple trend rules, not advice, in one short clause. Plain text only, no lists."
     )
@@ -93,4 +114,12 @@ def summary(
         if counted:
             ai.refund(db, user.id)
         raise HTTPException(502, "The AI service didn't respond. Try again in a moment.")
+    # Guarantee disclosure independently of the AI response.
+    if data["unavailable"]:
+        unavailable = ", ".join(data["unavailable"])
+        text = (
+            f"Partial summary: recommendations unavailable "
+            f"for {unavailable}.\n\n{text}"
+        )
+
     return {"summary": text, "usage": ai.usage(db, user.id)}
