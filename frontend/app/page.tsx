@@ -8,6 +8,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, AttentionItem, OverviewRow, SMA_WINDOWS } from "@/lib/api";
 import { arrow, dirOf, earningsLabel, fmtNum, fmtSigned, venue } from "@/lib/format";
 import { useWatchlist } from "@/lib/watchlist";
+import { usePersistentExpanded } from "@/lib/usePersistentExpanded";
+
 
 const REFRESH_MS = 2 * 60 * 1000;
 
@@ -25,6 +27,10 @@ export default function Home() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [updated, setUpdated] = useState<Date | null>(null);
+  const {
+    expanded: briefExpanded,
+    toggle: toggleBrief
+} = usePersistentExpanded("stockinsights.briefExpanded");
 
   const load = useCallback(async () => {
     if (!tickers.length) { setRows([]); setAttention([]); setLoading(false); return; }
@@ -79,7 +85,40 @@ export default function Home() {
     <>
       <ListSwitcher />
       <section aria-labelledby="brief-h">
-        <h2 id="brief-h" style={{ fontFamily: "var(--serif)", fontSize: "2rem", letterSpacing: "-0.02em" }}>Worth a look today</h2>
+        <div style={{
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "12px"
+}}>
+  <h2
+    id="brief-h"
+    style={{
+      fontFamily: "var(--serif)",
+      fontSize: "2rem",
+      letterSpacing: "-0.02em"
+    }}
+  >
+    Worth a look today
+  </h2>
+
+  <button
+    type="button"
+    onClick={toggleBrief}
+    aria-expanded={briefExpanded}
+    aria-controls="brief-content"
+    style={{
+      background: "none",
+      border: 0,
+      color: "var(--ink-2)",
+      cursor: "pointer",
+      fontSize: "0.9rem",
+      whiteSpace: "nowrap"
+    }}
+  >
+    {briefExpanded ? "Hide details ▲" : "Show details ▼"}
+  </button>
+</div>
         <p className="sub">
           {loading ? "Checking your watchlist…" : `${attention.length} of ${tickers.length} on your watchlist.`}
           {updated && <> Updated {updated.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. <button onClick={load} style={{ background: "none", border: 0, padding: 0, textDecoration: "underline", color: "var(--ink-2)" }}>Refresh</button></>}
@@ -91,28 +130,46 @@ export default function Home() {
             <Link href="/alerts">See all</Link>
           </p>
         )}
-        {error && <p className="msg err" role="alert">{error}</p>}
-        {!error && !loading && attention.length === 0 && (
-          <p className="empty">Nothing unusual right now: no big moves, volume spikes, key-level crosses or earnings close by.</p>
-        )}
-        {attention.length > 0 && (
-          <ul className="brief">
-            {attention.slice(0, 8).map((a) => {
-              const ch = changeFor(a.ticker);
-              const d = dirOf(ch);
-              return (
-                <li key={a.ticker} className={`sig sig-${d}`}>
-                  <div className="who">
-                    <Link href={`/stock/${encodeURIComponent(a.ticker)}`}>{a.ticker}</Link>
-                    {ch !== null && <span className={`chg num ${d}`}><span className={`pill ${d}`}>{arrow(d)} {fmtSigned(ch, 2, "%")}</span></span>}
-                    {a.reasons.some((r) => r.startsWith("Earnings")) && <span className="tag warn">Earnings soon</span>}
-                  </div>
-                  <ul className="why">{a.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                {error && <p className="msg err" role="alert">{error}</p>}
+
+        <div id="brief-content" hidden={!briefExpanded}>
+          {!error && !loading && attention.length === 0 && (
+            <p className="empty">
+              Nothing unusual right now: no big moves, volume spikes, key-level crosses or earnings close by.
+            </p>
+          )}
+
+          {attention.length > 0 && (
+            <ul className="brief">
+              {attention.slice(0, 8).map((a) => {
+                const ch = changeFor(a.ticker);
+                const d = dirOf(ch);
+                return (
+                  <li key={a.ticker} className={`sig sig-${d}`}>
+                    <div className="who">
+                      <Link href={`/stock/${encodeURIComponent(a.ticker)}`}>
+                        {a.ticker}
+                      </Link>
+                      {ch !== null && (
+                        <span className={`chg num ${d}`}>
+                          <span className={`pill ${d}`}>
+                            {arrow(d)} {fmtSigned(ch, 2, "%")}
+                          </span>
+                        </span>
+                      )}
+                      {a.reasons.some((r) => r.startsWith("Earnings")) && (
+                        <span className="tag warn">Earnings soon</span>
+                      )}
+                    </div>
+                    <ul className="why">
+                      {a.reasons.map((r, i) => <li key={i}>{r}</li>)}
+                    </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </section>
 
       <Suggestions />
