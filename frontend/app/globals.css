@@ -93,7 +93,13 @@ details.display summary:hover { background: var(--wash); }
 main { padding: 36px 0 80px; }
 h1, h2, h3 { margin: 0; font-weight: 600; }
 .section { margin-top: 48px; }
-.section > h2 { font-family: var(--serif); font-size: 1.5rem; letter-spacing: -0.01em; margin-bottom: 4px; }
+.section > h2,
+.section > .section-heading > h2 {
+  font-family: var(--serif);
+  font-size: 1.5rem;
+  letter-spacing: -0.01em;
+  margin-bottom: 4px;
+}
 .sub { color: var(--muted); margin: 0 0 16px; font-size: 0.9375rem; }
 
 /* Briefing: ruled sentences, not cards */
@@ -259,7 +265,11 @@ details.why > summary:hover h2 { text-decoration: underline; text-decoration-col
 .watchbtn:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .watchbtn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-.section > h2 { border-left: 4px solid var(--accent); padding-left: 12px; }
+.section > h2,
+.section > .section-heading > h2 {
+  border-left: 4px solid var(--accent);
+  padding-left: 12px;
+}
 details.why > summary h2 { border-left: 4px solid var(--accent); padding-left: 12px; }
 .ai .out { border-left-color: var(--accent); }
 #brief-h { border-left: 4px solid var(--accent); padding-left: 12px; }
