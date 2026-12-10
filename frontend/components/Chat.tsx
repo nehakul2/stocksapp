@@ -6,6 +6,60 @@ import { useAuth } from "@/lib/auth";
 import { useWatchlist } from "@/lib/watchlist";
 
 type Msg = { role: "user" | "assistant"; content: string; actions?: ChatAction[] };
+
+function renderInline(text: string) {
+  return text.split(/(\*\*[^*\n]+\*\*)/g).map((part, i) =>
+    part.startsWith("**") && part.endsWith("**") ? (
+      <strong key={i}>{part.slice(2, -2)}</strong>
+    ) : (
+      part
+    )
+  );
+}
+function AssistantMessage({ content }: { content: string }) {
+  const blocks: { type: "paragraph" | "bullets"; lines: string[] }[] = [];
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+
+    if (!line) continue;
+
+    const bullet = line.match(/^[-*•]\s+(.+)$/);
+    const previous = blocks[blocks.length - 1];
+
+    if (bullet) {
+      if (previous?.type === "bullets") {
+        previous.lines.push(bullet[1]);
+      } else {
+        blocks.push({
+          type: "bullets",
+          lines: [bullet[1]],
+        });
+      }
+    } else {
+      blocks.push({
+        type: "paragraph",
+        lines: [line],
+      });
+    }
+  }
+
+  return (
+    <div className="assistant-content">
+      {blocks.map((block, i) =>
+        block.type === "bullets" ? (
+          <ul key={i}>
+            {block.lines.map((line, j) => (
+              <li key={j}>{renderInline(line)}</li>
+            ))}
+          </ul>
+        ) : (
+          <p key={i}>{renderInline(block.lines[0])}</p>
+        )
+      )}
+    </div>
+  );
+}
 type Status = "pending" | "done" | "dismissed" | string; // a string that isn't a keyword is an error message
 
 // Minimal types for the browser's speech features (Chrome, Edge and Safari have them; Firefox doesn't).
@@ -150,7 +204,11 @@ export default function Chat({ ticker, active = true }: { ticker?: string; activ
       <div className="log" role="log" aria-live="polite">
         {msgs.map((m, i) => (
           <div key={i} className={`msg-${m.role}`}>
-            <p>{m.content}</p>
+            {m.role === "assistant" ? (
+  <AssistantMessage content={m.content} />
+) : (
+  <p>{m.content}</p>
+)}
             {m.actions?.map((a, j) => {
               const key = `${i}-${j}`;
               const st = status[key] ?? "pending";

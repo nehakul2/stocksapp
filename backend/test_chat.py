@@ -227,3 +227,562 @@ def test_chat_knows_the_risk_and_company_basics():
     system = SEEN["system"]
     assert "Risk over the past year:" in system and "Company basics: market value 80.0 billion" in system
     assert "dividend yield 3.10%" in system
+
+# CHAT-01: Valid JSON response
+def test_chat_extracts_valid_json_answer():
+    h = new_user()
+    SEEN["reply"] = reply("Here is your answer.")
+
+    response = ask(h)
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Here is your answer."
+    assert response.json()["actions"] == []
+
+
+# CHAT-02: JSON wrapped in Markdown code fences
+def test_chat_extracts_fenced_json_answer():
+    h = new_user()
+    SEEN["reply"] = "```json\n" + reply("Clean answer.") + "\n```"
+
+    response = ask(h)
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Clean answer."
+    assert response.json()["actions"] == []
+
+
+# CHAT-03: Conversational text followed by JSON
+def test_chat_does_not_expose_json_after_plain_text():
+    h = new_user()
+    SEEN["reply"] = (
+        "Here is some background information.\n\n"
+        + reply("Concise watchlist research answer.")
+    )
+
+    response = ask(h)
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == (
+        "Concise watchlist research answer."
+    )
+    assert response.json()["actions"] == []
+
+
+# CHAT-04: Mixed response must not propose actions
+def test_chat_discards_actions_from_mixed_response():
+    h = new_user()
+    SEEN["reply"] = (
+        "Here is my response.\n\n"
+        + reply(
+            "Research these companies.",
+            [
+                {
+                    "type": "create_list",
+                    "name": "Energy",
+                    "tickers": ["XOM"],
+                }
+            ],
+        )
+    )
+
+    response = ask(h)
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == (
+        "Research these companies."
+    )
+    assert response.json()["actions"] == []
+
+
+# CHAT-05: Malformed JSON must not reach the user
+def test_chat_does_not_expose_malformed_json():
+    h = new_user()
+    SEEN["reply"] = '{"answer": "Incomplete response", "actions": ['
+
+    response = ask(h)
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert body["answer"] == (
+        "I couldn't format my response correctly. "
+        "Please try asking again."
+    )
+    assert body["actions"] == []
+
+# CHAT-06: Empty response
+def test_chat_handles_empty_response():
+    h = new_user()
+    SEEN["reply"] = "   "
+
+    body = ask(h).json()
+
+    assert body["answer"] == (
+        "I couldn't format my response correctly. "
+        "Please try asking again."
+    )
+    assert body["actions"] == []
+
+
+# CHAT-07: Invalid answer data type
+@pytest.mark.parametrize("answer", [None, 123, [], {}, ""])
+def test_chat_rejects_invalid_answer_types(answer):
+    h = new_user()
+    SEEN["reply"] = json.dumps({
+        "answer": answer,
+        "actions": [],
+    })
+
+    body = ask(h).json()
+
+    assert body["answer"] == (
+        "I couldn't format my response correctly. "
+        "Please try asking again."
+    )
+    assert body["actions"] == []
+
+
+# CHAT-08: Invalid actions data type
+@pytest.mark.parametrize("actions", [None, {}, "invalid", 123])
+def test_chat_rejects_invalid_action_types(actions):
+    h = new_user()
+    SEEN["reply"] = json.dumps({
+        "answer": "Valid answer.",
+        "actions": actions,
+    })
+
+    body = ask(h).json()
+
+    assert body["answer"] == "Valid answer."
+    assert body["actions"] == []
+
+
+# CHAT-09: Malformed JSON after conversational text
+def test_chat_handles_text_with_malformed_json():
+    h = new_user()
+    SEEN["reply"] = (
+        'Here is your response.\n'
+        '{"answer": "Incomplete", "actions": ['
+    )
+
+    body = ask(h).json()
+
+    assert body["answer"] == (
+        "I couldn't format my response correctly. "
+        "Please try asking again."
+    )
+    assert body["actions"] == []
+
+@pytest.mark.parametrize("question, expected", [
+    ("Suggest stocks for Ecomm", True),
+    ("How can I strengthen my watchlist?", True),
+    ("Recommend similar companies", True),
+    ("Add AMZN to Ecomm", False),
+    ("Rename my watchlist", False),
+    ("What is the price of WMT?", False),
+])
+def test_research_request_detection(question, expected):
+    from chat import is_research_request
+
+    assert is_research_request(question) == expected
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("Suggest stocks for Ecomm", "Ecomm"),
+    ("Suggest stocks for E-comm", "Ecomm"),
+    ("Suggest stocks for E Comm", "Ecomm"),
+    ("Suggest stocks for Energy", "Energy"),
+    ("Suggest stocks for Ecomm and Energy", None),
+    ("Suggest stocks for Healthcare", None),
+    ("Rename Ecomm", None),
+])
+def test_research_watchlist_matching(question, expected):
+    from chat import research_watchlist
+    from types import SimpleNamespace
+
+    wls = [
+        SimpleNamespace(name="Ecomm"),
+        SimpleNamespace(name="Energy"),
+    ]
+
+    result = research_watchlist(question, wls)
+
+    assert (result.name if result else None) == expected
+
+@pytest.mark.parametrize("question, expected", [
+    ("Suggest stocks for Tech", "Tech"),
+    ("Suggest stocks for Biotechnology", None),
+    ("Suggest stocks for Energy", "Energy"),
+    ("Suggest stocks for Renewable Energy", None),
+    ("Suggest stocks for Ecomm", "Ecomm"),
+    ("Suggest stocks for E-commerce", None),
+])
+def test_research_watchlist_boundary_matching(question, expected):
+    from chat import research_watchlist
+    from types import SimpleNamespace
+
+    wls = [
+        SimpleNamespace(name="Tech"),
+        SimpleNamespace(name="Energy"),
+        SimpleNamespace(name="Ecomm"),
+    ]
+
+    result = research_watchlist(question, wls)
+
+    assert (result.name if result else None) == expected
+
+@pytest.mark.parametrize("question, expected", [
+    (
+        "I want to make the Ecomm watchlist strong. "
+        "Can you suggest any share that I should add to it?",
+        "Ecomm",
+    ),
+    ("How can I improve my Ecomm watchlist?", "Ecomm"),
+    ("Suggest stocks for my Ecomm watchlist", "Ecomm"),
+    ("What stocks can I add to strengthen Ecomm?", "Ecomm"),
+    ("Suggest stocks for Ecomm and Energy", None),
+    ("Add AMZN to my Ecomm watchlist", None),
+])
+def test_research_watchlist_natural_language(question, expected):
+    from chat import research_watchlist
+    from types import SimpleNamespace
+
+    wls = [
+        SimpleNamespace(name="Ecomm"),
+        SimpleNamespace(name="Energy"),
+    ]
+
+    result = research_watchlist(question, wls)
+
+    assert (result.name if result else None) == expected
+
+def test_research_candidates_excludes_existing_and_duplicates(monkeypatch):
+    from chat import research_candidates
+
+    def fake_peers(ticker):
+        return {
+            "sector": "Consumer Cyclical",
+            "industry": "Internet Retail",
+            "source": "industry",
+            "peers": [
+                {"ticker": "AMZN", "name": "Amazon"},
+                {"ticker": "BABA", "name": "Alibaba"},
+                {"ticker": "EBAY", "name": "eBay"},
+                {"ticker": "MELI", "name": "MercadoLibre"},
+                {"ticker": "^GSPC", "name": "Index"},
+            ],
+        }
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+
+    result = research_candidates(["AMZN", "BABA"])
+
+    assert [c["ticker"] for c in result] == ["EBAY", "MELI"]
+    assert result[0]["related_to"] == "AMZN"
+    assert result[0]["source"] == "industry"
+    assert result[0]["seed_sector"] == "Consumer Cyclical"
+    assert result[0]["seed_industry"] == "Internet Retail"
+    assert "sector" not in result[0]
+    assert "industry" not in result[0]
+
+
+def test_research_candidates_respects_limits(monkeypatch):
+    from chat import research_candidates
+
+    calls = []
+
+    def fake_peers(ticker):
+        calls.append(ticker)
+
+        return {
+            "source": "builtin",
+            "peers": [
+                {"ticker": f"{ticker}{i}", "name": ""}
+                for i in range(4)
+            ],
+        }
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+
+    result = research_candidates(
+        ["^GSPC", "AMZN", "BABA", "WMT", "TGT"]
+    )
+
+    assert len(result) == 5
+    assert calls == ["AMZN", "BABA"]
+
+
+def test_research_candidates_handles_lookup_failure(monkeypatch):
+    from chat import research_candidates
+
+    def fake_peers(ticker):
+        if ticker == "AMZN":
+            raise RuntimeError("Lookup failed")
+
+        return {
+            "source": "builtin",
+            "peers": [{"ticker": "JD", "name": "JD.com"}],
+        }
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+
+    result = research_candidates(["AMZN", "BABA"])
+
+    assert [c["ticker"] for c in result] == ["JD"]
+
+
+def test_research_candidates_empty_watchlist():
+    from chat import research_candidates
+
+    assert research_candidates([]) == []
+
+def test_chat_includes_research_candidates(monkeypatch):
+    h = new_user()
+    make_lists(h)
+
+    calls = []
+
+    def fake_peers(ticker):
+        calls.append(ticker)
+        return {
+            "sector": "Consumer Defensive",
+            "industry": "Discount Stores",
+            "source": "industry",
+            "peers": [
+                {"ticker": "COST", "name": "Costco"},
+                {"ticker": "TGT", "name": "Target"},
+            ],
+        }
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+
+    response = ask(
+    h,
+    question="Explain why I should research stocks similar to those in My Watchlist",
+)
+
+    assert response.status_code == 200
+    assert calls == ["WMT"]
+    assert "Peer stock research candidates" in SEEN["system"]
+    assert '"ticker": "COST"' in SEEN["system"]
+    assert '"ticker": "TGT"' in SEEN["system"]
+    assert response.json()["actions"] == []
+
+
+@pytest.mark.parametrize("question", [
+    "What stocks are in My Watchlist?",
+    "Add AMZN to My Watchlist",
+    "Suggest stocks for Healthcare",
+])
+def test_chat_skips_unnecessary_peer_discovery(
+    monkeypatch, question
+):
+    h = new_user()
+    make_lists(h)
+
+    calls = []
+
+    def fake_peers(ticker):
+        calls.append(ticker)
+        return {"peers": []}
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+
+    response = ask(h, question=question)
+
+    assert response.status_code == 200
+    assert calls == []
+    assert "Peer stock research candidates" not in SEEN["system"]
+
+def test_chat_quota_blocks_peer_discovery(monkeypatch):
+    h = new_user()
+    make_lists(h)
+
+    calls = []
+
+    def fake_peers(ticker):
+        calls.append(ticker)
+        return {"peers": []}
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+
+    # Exhaust the daily AI quota.
+    for _ in range(3):
+        assert ask(h).status_code == 200
+
+    # Attempt a watchlist research request.
+    response = ask(
+        h,
+        question="Suggest stocks for My Watchlist",
+    )
+
+    assert response.status_code == 429
+    assert calls == []
+
+def test_format_research_candidates_industry():
+    from chat import format_research_candidates
+
+    candidates = [{
+        "ticker": "MELI",
+        "name": "MercadoLibre",
+        "related_to": "AMZN",
+        "source": "industry",
+    }]
+
+    result = format_research_candidates(candidates)
+
+    assert result == (
+        "**Research candidates:**\n"
+        "- **MELI** (MercadoLibre) — Industry peer of AMZN"
+    )
+
+
+def test_format_research_candidates_builtin():
+    from chat import format_research_candidates
+
+    candidates = [{
+        "ticker": "COST",
+        "name": "",
+        "related_to": "WMT",
+        "source": "builtin",
+    }]
+
+    result = format_research_candidates(candidates)
+
+    assert result == (
+        "**Research candidates:**\n"
+        "- **COST** — Related to WMT via built-in peer group"
+    )
+
+
+def test_format_research_candidates_empty():
+    from chat import format_research_candidates
+
+    assert format_research_candidates([]) == (
+        "No additional peer research candidates "
+        "are currently available."
+    )
+
+@pytest.mark.parametrize("question, expected", [
+    ("Suggest stocks for Ecomm", True),
+    ("Recommend shares for my Ecomm watchlist", True),
+    ("Find research candidates for Ecomm", True),
+    (
+        "I want to make the Ecomm watchlist strong. "
+        "Can you suggest any share that I should add to it?",
+        True,
+    ),
+    ("Suggest stocks for Healthcare", False),
+    ("Suggest stocks for Ecomm and explain their risks", False),
+    ("Suggest stocks for Ecomm and add them", False),
+    ("Add AMZN to Ecomm", False),
+    ("Compare AMZN and WMT in Ecomm", False),
+    ("Do not suggest stocks for Ecomm", False),
+])
+def test_is_simple_research_request(question, expected):
+    from chat import is_simple_research_request
+
+    assert is_simple_research_request(
+        question, "Ecomm"
+    ) == expected
+
+def test_chat_deterministic_research_response(monkeypatch):
+    h = new_user()
+    make_lists(h)
+
+    def fake_peers(ticker):
+        return {
+            "source": "industry",
+            "peers": [
+                {"ticker": "COST", "name": "Costco"},
+                {"ticker": "TGT", "name": "Target"},
+            ],
+        }
+
+    def unexpected_llm_call(*args, **kwargs):
+        pytest.fail("Deterministic research must not call the LLM")
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+    monkeypatch.setattr(ai, "ask_chat", unexpected_llm_call)
+
+    response = ask(
+        h,
+        question="Suggest stocks for My Watchlist",
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["answer"] == (
+        "**Research candidates:**\n"
+        "- **COST** (Costco) — Industry peer of WMT\n"
+        "- **TGT** (Target) — Industry peer of WMT"
+    )
+    assert data["actions"] == []
+    assert data["usage"]["used"] == 0
+
+def test_chat_deterministic_research_empty_candidates(monkeypatch):
+    h = new_user()
+    make_lists(h)
+
+    def fake_peers(ticker):
+        return {"peers": [], "source": "none"}
+
+    def unexpected_llm_call(*args, **kwargs):
+        pytest.fail("Empty research results must not call the LLM")
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+    monkeypatch.setattr(ai, "ask_chat", unexpected_llm_call)
+
+    response = ask(
+        h,
+        question="Suggest stocks for My Watchlist",
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["answer"] == (
+        "No additional peer research candidates "
+        "are currently available."
+    )
+    assert data["actions"] == []
+    assert data["usage"]["used"] == 0
+
+@pytest.mark.parametrize("extra", [
+    {
+        "history": [
+            {"role": "user", "content": "Review my watchlist"},
+            {"role": "assistant", "content": "What is your research goal?"},
+        ]
+    },
+    {"ticker": "WMT"},
+])
+def test_chat_research_preserves_llm_context(monkeypatch, extra):
+    h = new_user()
+    make_lists(h)
+
+    def fake_peers(ticker):
+        return {
+            "source": "industry",
+            "peers": [
+                {"ticker": "COST", "name": "Costco"},
+            ],
+        }
+
+    monkeypatch.setattr(core, "find_peers", fake_peers)
+
+    response = ask(
+        h,
+        question="Suggest stocks for My Watchlist",
+        **extra,
+    )
+
+    assert response.status_code == 200
+    assert "system" in SEEN
+    assert response.json()["usage"]["used"] == 1
+    assert response.json()["actions"] == []
