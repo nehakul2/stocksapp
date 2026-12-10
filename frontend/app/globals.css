@@ -330,8 +330,39 @@ button.linkish:disabled { opacity: 0.6; cursor: default; }
 .chat .ideas button:hover:not(:disabled) { background: var(--wash); color: var(--ink); }
 .chat .log { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
 .chat .msg-user { align-self: flex-end; max-width: 85%; background: color-mix(in srgb, var(--accent) 12%, transparent); padding: 8px 14px; border-radius: 12px 12px 2px 12px; }
-.chat .msg-assistant { border-left: 3px solid var(--accent); padding-left: 14px; font-family: var(--serif); font-size: 1.0625rem; line-height: 1.55; }
+.chat .msg-assistant {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+  font-family: var(--sans, system-ui), sans-serif;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
 .chat .log p { margin: 0; }
+.chat .assistant-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.chat .assistant-content p {
+  margin: 0;
+}
+
+.chat .assistant-content ul {
+  list-style: disc;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.chat .assistant-content li {
+  padding-left: 2px;
+  margin-bottom: 2px;
+}
+
+.chat .assistant-content li:last-child {
+  margin-bottom: 0;
+}
 .chat .act { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; padding: 8px 12px; border: 1px dashed var(--rule); border-radius: 6px; font-family: var(--sans, inherit); font-size: 0.9375rem; }
 .chat .act button.go { height: 30px; padding: 0 12px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); border-radius: 6px; }
 .chat .act .ok { color: var(--up); font-weight: 600; }
