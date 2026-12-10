@@ -127,9 +127,58 @@ def get_stock_summary(ticker: str) -> dict:
 @st_cache(60)
 def fetch_history(ticker: str, period: str) -> pd.DataFrame:
     hist = yf.Ticker(ticker).history(period=period)
+
     if hist.empty:
-        raise ValueError(f"No price history found for {ticker}. Check the symbol.")
+        raise ValueError(
+            f"No price history found for {ticker}. Check the symbol."
+        )
+
+
+    # Reject malformed historical date indexes.
+    if not isinstance(hist.index, pd.DatetimeIndex):
+        raise ValueError(
+            f"Invalid historical date index for {ticker}."
+        )
+
+    # Reject records with missing timestamps.
+    if hist.index.hasnans:
+        raise ValueError(
+            f"Missing timestamp in historical records for {ticker}."
+        )
+
+    # Ensure records are ordered from oldest to newest.
+    hist = hist.sort_index(kind="stable")
+
+    # Identify duplicate trading dates in the original timezone.
+    trading_dates = hist.index.date
+
+
+    duplicate_mask = pd.Index(trading_dates).duplicated(
+        keep=False
+    )
+
+    if duplicate_mask.any():
+        duplicate_rows = hist.loc[duplicate_mask]
+
+        # Reject conflicting records for the same trading date.
+        for trading_date, records in duplicate_rows.groupby(
+            duplicate_rows.index.date
+        ):
+            if len(records.drop_duplicates()) > 1:
+                raise ValueError(
+                    f"Conflicting duplicate historical records "
+                    f"for {ticker} on {trading_date}."
+                )
+
+        # Retain the earliest record for identical duplicates.
+        keep_mask = ~pd.Index(trading_dates).duplicated(
+            keep="first"
+        )
+
+        hist = hist.loc[keep_mask]
+
     return hist
+
 
 
 @st_cache(60)
