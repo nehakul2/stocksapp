@@ -28,6 +28,7 @@ MOVES = {"TGT": (-0.04, 0.10), "WMT": (-0.01, 0.0), "COST": (0.01, 0.0), "^GSPC"
 @pytest.fixture(autouse=True)
 def patch(monkeypatch):
     monkeypatch.setattr(core, "fetch_history", lambda t, p: history(*MOVES[t]) if t in MOVES else (_ for _ in ()).throw(ValueError("no data")))
+    monkeypatch.setattr(core, "_real_find_peers", core.find_peers, raising=False)
     monkeypatch.setattr(core, "find_peers", lambda t: {
         "sector": "Consumer Defensive", "industry": "Discount Stores", "source": "industry",
         "peers": [{"ticker": "WMT", "name": "Walmart"}, {"ticker": "COST", "name": "Costco"}, {"ticker": "ZZZZ", "name": "Broken"}],
@@ -94,3 +95,112 @@ def test_prompt_includes_peer_numbers_and_the_tighter_instructions():
     assert "WMT -1.00%" in p
     assert "Today's date is " in p and "weigh that above the S&P 500" in p
     assert "3-4 short sentences" in p and "do not repeat the caveat" in p and "say so plainly" in p
+
+@pytest.mark.parametrize("ticker", [
+    "^GSPC",
+    "^DJI",
+    "^IXIC",
+    "GC=F",
+    "SI=F",
+    "SPX",
+    "GOLD",
+    "silver",
+])
+def test_find_peers_skips_indices_and_futures(monkeypatch, ticker):
+    real = core._real_find_peers
+    real.cache_clear()
+
+    calls = []
+
+    def unexpected_call(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("Unexpected Yahoo request")
+
+    monkeypatch.setattr(core.yf, "Ticker", unexpected_call)
+    monkeypatch.setattr(core.yf, "Industry", unexpected_call)
+
+    result = real(ticker)
+
+    assert calls == []
+    assert result == {
+        "sector": "",
+        "industry": "",
+        "peers": [],
+        "source": "none",
+    }
+
+def test_find_peers_preserves_equity_discovery(monkeypatch):
+    real = core._real_find_peers
+    real.cache_clear()
+
+    calls = []
+
+    class T:
+        info = {
+            "sector": "Consumer Defensive",
+            "industry": "Discount Stores",
+            "industryKey": "discount-stores",
+        }
+
+    class I:
+        top_companies = pd.DataFrame(
+            {"name": ["Walmart", "Costco", "Target"]},
+            index=["WMT", "COST", "TGT"],
+        )
+
+    def fake_ticker(symbol):
+        calls.append(("Ticker", symbol))
+        return T()
+
+    def fake_industry(key):
+        calls.append(("Industry", key))
+        return I()
+
+    monkeypatch.setattr(core.yf, "Ticker", fake_ticker)
+    monkeypatch.setattr(core.yf, "Industry", fake_industry)
+
+    result = real("WMT")
+
+    assert calls == [
+        ("Ticker", "WMT"),
+        ("Industry", "discount-stores"),
+    ]
+
+    assert result["source"] == "industry"
+    assert result["sector"] == "Consumer Defensive"
+    assert result["industry"] == "Discount Stores"
+    assert result["peers"] == [
+        {"ticker": "COST", "name": "Costco"},
+        {"ticker": "TGT", "name": "Target"},
+    ]
+
+def test_futures_comparison_preserves_market_benchmark(monkeypatch):
+    real = core._real_find_peers
+    real.cache_clear()
+
+    monkeypatch.setattr(core, "find_peers", real)
+
+    data = {
+        "GC=F": history(0.02, 0.05),
+        "^GSPC": history(0.005, 0.0),
+    }
+
+    monkeypatch.setattr(
+        core, "fetch_history", lambda t, p: data[t]
+    )
+
+    result = core.compare_with_peers("GC=F")
+
+    kinds = [
+        (r["kind"], r["ticker"])
+        for r in result["rows"]
+    ]
+
+    assert kinds == [
+        ("self", "GC=F"),
+        ("market", "^GSPC"),
+    ]
+
+    assert result["rows"][0]["day_pct"] == pytest.approx(2.0)
+    assert result["rows"][1]["day_pct"] == pytest.approx(0.5)
+    assert result["peer_median_day_pct"] is None

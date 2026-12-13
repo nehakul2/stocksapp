@@ -282,3 +282,64 @@ def test_risk_stats_rejects_nonfinite_metrics(monkeypatch):
             match="Invalid calculated risk metrics",
         ):
             core.risk_stats("WILD")
+
+
+@pytest.mark.parametrize("ticker", [
+    "^GSPC",
+    "^DJI",
+    "^IXIC",
+    "GC=F",
+    "SI=F",
+    "SPX",
+    "GOLD",
+    "silver",
+])
+def test_fundamentals_skip_indices_and_futures(monkeypatch, ticker):
+    calls = []
+
+    def fake_ticker(symbol):
+        calls.append(symbol)
+        raise AssertionError("Unexpected Yahoo request")
+
+    monkeypatch.setattr(core.yf, "Ticker", fake_ticker)
+
+    result = core.get_fundamentals(ticker)
+
+    assert calls == []
+    assert result == {
+        "market_cap": None,
+        "pe": None,
+        "forward_pe": None,
+        "eps": None,
+        "dividend_yield_pct": None,
+        "sector": "",
+        "industry": "",
+    }
+
+
+@pytest.mark.parametrize("ticker", [
+    "WMT",
+    "AMZN",
+    "SLV",
+    "SPY",
+    "BRK-B",
+])
+def test_fundamentals_preserve_supported_instruments(monkeypatch, ticker):
+    calls = []
+
+    class T:
+        info = {
+            "trailingPE": 25.0,
+            "currentPrice": 100.0,
+        }
+
+    def fake_ticker(symbol):
+        calls.append(symbol)
+        return T()
+
+    monkeypatch.setattr(core.yf, "Ticker", fake_ticker)
+
+    result = core.get_fundamentals(ticker)
+
+    assert calls == [ticker]
+    assert result["pe"] == 25.0
