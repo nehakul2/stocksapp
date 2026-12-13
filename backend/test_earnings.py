@@ -61,3 +61,23 @@ def test_cached_date_that_has_since_passed_is_not_returned(monkeypatch):
     yesterday = iso(date.today() - timedelta(days=1))
     monkeypatch.setattr(core, "_earnings_dates", lambda t: (yesterday,))
     assert core.get_next_earnings_date("ANY") == ""
+
+@pytest.mark.parametrize("ticker", [
+    "^GSPC", "^DJI", "^IXIC",
+    "GC=F", "SI=F",
+    "SPX", "GOLD", "silver",
+])
+def test_earnings_skip_indices_and_futures(monkeypatch, ticker):
+    core._earnings_dates.cache_clear()
+    calls = []
+
+    def unexpected_ticker(symbol):
+        calls.append(symbol)
+        raise AssertionError("Unexpected Yahoo request")
+
+    monkeypatch.setattr(core.yf, "Ticker", unexpected_ticker)
+
+    result = core.get_next_earnings_date(ticker)
+
+    assert calls == []
+    assert result == ""

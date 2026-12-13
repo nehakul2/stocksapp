@@ -5,6 +5,8 @@ Streamlit-specific caching decorator was swapped for a small TTL cache.
 """
 import time
 import functools
+from collections import OrderedDict
+from threading import Lock
 from datetime import date, datetime, timedelta
 
 import numpy as np
@@ -33,6 +35,70 @@ def st_cache(ttl):
         return wrapper
     return deco
 
+# Shared asset classification cache.
+_ASSET_TYPE_TTL = 86400
+_ASSET_TYPE_MAX_ENTRIES = 4096
+_asset_type_cache = OrderedDict()
+_asset_type_lock = Lock()
+
+_VALID_ASSET_TYPES = {
+    "EQUITY", "ETF", "INDEX", "FUTURE"
+}
+
+
+def remember_asset_type(ticker: str, asset_type) -> None:
+    """Cache a confirmed instrument classification."""
+    if not isinstance(asset_type, str):
+        return
+
+    asset_type = asset_type.strip().upper()
+
+    if asset_type not in _VALID_ASSET_TYPES:
+        return
+
+    key = normalize_ticker(ticker)
+
+    with _asset_type_lock:
+        _asset_type_cache[key] = (
+            time.monotonic(),
+            asset_type,
+        )
+        _asset_type_cache.move_to_end(key)
+
+        while len(_asset_type_cache) > _ASSET_TYPE_MAX_ENTRIES:
+            _asset_type_cache.popitem(last=False)
+
+
+def get_cached_asset_type(ticker: str) -> str:
+    """Return a known instrument type without a network request."""
+    key = normalize_ticker(ticker)
+
+    if key.startswith("^"):
+        return "INDEX"
+
+    if key.endswith("=F"):
+        return "FUTURE"
+
+    with _asset_type_lock:
+        entry = _asset_type_cache.get(key)
+
+        if entry is None:
+            return ""
+
+        timestamp, asset_type = entry
+
+        if time.monotonic() - timestamp >= _ASSET_TYPE_TTL:
+            _asset_type_cache.pop(key, None)
+            return ""
+
+        _asset_type_cache.move_to_end(key)
+        return asset_type
+
+
+def clear_asset_type_cache() -> None:
+    """Clear classifications for test isolation."""
+    with _asset_type_lock:
+        _asset_type_cache.clear()
 
 SMA_WINDOWS = [5, 20, 50, 100, 200]
 
@@ -62,13 +128,34 @@ INDEX_ALIASES = {
 @st_cache(60)
 def get_stock_summary(ticker: str) -> dict:
     stock = yf.Ticker(ticker)
-    # Yahoo sometimes returns an empty/partial `info` (rate limiting on shared
-    # cloud IPs is the usual cause), even for valid symbols like TGT. So every
-    # field below has a fallback instead of failing on the first miss.
-    try:
-        info = stock.info or {}
-    except Exception:
-        info = {}
+    if is_index_or_future(ticker):
+        # Indices and futures do not require company fundamentals.
+        # Use historical metadata to preserve instrument details
+        # without accessing Yahoo's quoteSummary endpoint.
+        try:
+            metadata = stock.get_history_metadata() or {}
+
+            info = {
+                "longName": metadata.get("longName"),
+                "shortName": metadata.get("shortName"),
+                "currency": metadata.get("currency") or "",
+                "fullExchangeName": (
+                    metadata.get("fullExchangeName")
+                    or metadata.get("exchangeName")
+                    or ""
+                ),
+            }
+        except Exception:
+            info = {}
+    else:
+        # Preserve existing behavior for equities and ETFs.
+        try:
+            info = stock.info or {}
+        except Exception:
+            info = {}
+
+        # Reuse classification from the existing Yahoo response.
+        remember_asset_type(ticker, info.get("quoteType"))
 
     current_price = info.get("currentPrice") or info.get("regularMarketPrice")
     week_52_high = info.get("fiftyTwoWeekHigh")
@@ -80,9 +167,9 @@ def get_stock_summary(ticker: str) -> dict:
     if current_price is None:
         try:
             fast = stock.fast_info
-            current_price = fast.get("last_price")
-            week_52_high = week_52_high or fast.get("year_high")
-            week_52_low = week_52_low or fast.get("year_low")
+            current_price = fast.get("lastPrice")
+            week_52_high = week_52_high or fast.get("yearHigh")
+            week_52_low = week_52_low or fast.get("yearLow")
             currency = currency or fast.get("currency", "")
             exchange = exchange or fast.get("exchange", "")
         except Exception:
@@ -126,7 +213,8 @@ def get_stock_summary(ticker: str) -> dict:
 
 @st_cache(60)
 def fetch_history(ticker: str, period: str) -> pd.DataFrame:
-    hist = yf.Ticker(ticker).history(period=period)
+    stock = yf.Ticker(ticker)
+    hist = stock.history(period=period)
 
     if hist.empty:
         raise ValueError(
@@ -176,6 +264,18 @@ def fetch_history(ticker: str, period: str) -> pd.DataFrame:
         )
 
         hist = hist.loc[keep_mask]
+
+        # Reuse metadata from the existing historical data request.
+    # Classification failure must not prevent valid price data
+    # from being returned.
+    try:
+        metadata = stock.get_history_metadata() or {}
+        remember_asset_type(
+            ticker,
+            metadata.get("instrumentType"),
+        )
+    except Exception:
+        pass
 
     return hist
 
@@ -238,7 +338,9 @@ def _as_date(value):
 def _earnings_dates(ticker: str) -> tuple:
     """All earnings dates Yahoo lists for the ticker, as sorted 'YYYY-MM-DD'
     strings. yfinance has returned the calendar as a dict or a DataFrame across
-    versions, so both shapes are handled."""
+        versions, so both shapes are handled."""
+
+
     try:
         cal = yf.Ticker(ticker).calendar
     except Exception:
@@ -257,13 +359,29 @@ def _earnings_dates(ticker: str) -> tuple:
     return tuple(d.strftime("%Y-%m-%d") for d in found)
 
 
+
 def get_next_earnings_date(ticker: str) -> str:
-    """The next upcoming earnings date as 'YYYY-MM-DD' (today counts), or ''.
-    Yahoo sometimes keeps listing the report that already happened, so past dates
-    are skipped instead of being shown as upcoming. The comparison with today runs
-    on every call, so a cached date can't go stale."""
+    """The next upcoming earnings date as 'YYYY-MM-DD'
+    (today counts), or ''.
+
+    Confirmed ETFs, indices and futures do not have
+    corporate earnings dates.
+
+    The comparison with today runs on every call,
+    so a cached date can't go stale.
+    """
+    # Classification takes precedence over cached earnings.
+    if get_cached_asset_type(ticker) in {
+        "ETF", "INDEX", "FUTURE"
+    }:
+        return ""
+
     today = date.today().strftime("%Y-%m-%d")
-    upcoming = [d for d in _earnings_dates(ticker) if d >= today]
+    upcoming = [
+        d for d in _earnings_dates(ticker)
+        if d >= today
+    ]
+
     return upcoming[0] if upcoming else ""
 
 
@@ -304,6 +422,15 @@ def normalize_ticker(raw: str) -> str:
         return "^" + t[1:]
     return t
 
+def is_index_or_future(ticker: str) -> bool:
+    """Identify Yahoo index and futures symbols without
+    making an external API request.
+
+    Normalize aliases before checking symbol conventions.
+    Other instruments retain their existing behavior.
+    """
+    t = normalize_ticker(ticker)
+    return t.startswith("^") or t.endswith("=F")
 
 def add_smas(hist: pd.DataFrame, windows: list = SMA_WINDOWS) -> pd.DataFrame:
     hist = hist.copy()
@@ -627,6 +754,13 @@ def find_peers(ticker: str) -> dict:
     """Similar companies for a stock: Yahoo's top companies in the same industry,
     or a small built-in group if Yahoo has nothing. Returns
     {"sector", "industry", "peers": [{"ticker", "name"}], "source"}."""
+    if is_index_or_future(ticker):
+        return {
+            "sector": "",
+            "industry": "",
+            "peers": [],
+            "source": "none",
+        }
     t = ticker.upper()
     sector = industry = ""
     peers = []
@@ -849,13 +983,18 @@ def risk_stats(ticker: str) -> dict:
     }
 
 
+
 @st_cache(21600)
 def get_fundamentals(ticker: str) -> dict:
     """Company basics from Yahoo. Any field Yahoo doesn't have is None."""
-    try:
-        info = yf.Ticker(ticker).info or {}
-    except Exception:
+
+    if is_index_or_future(ticker):
         info = {}
+    else:
+        try:
+            info = yf.Ticker(ticker).info or {}
+        except Exception:
+            info = {}
 
     def num(key):
         v = info.get(key)
@@ -863,6 +1002,7 @@ def get_fundamentals(ticker: str) -> dict:
 
     price = num("currentPrice") or num("regularMarketPrice")
     rate = num("dividendRate")
+
     return {
         "market_cap": num("marketCap"),
         "pe": num("trailingPE"),
@@ -873,7 +1013,6 @@ def get_fundamentals(ticker: str) -> dict:
         "sector": info.get("sector") or "",
         "industry": info.get("industry") or "",
     }
-
 
 def generate_ai_move_summary(api_key: str, ticker: str, explanation: dict) -> str:
     """Turns the already-computed heuristic facts (price move, volume note,
