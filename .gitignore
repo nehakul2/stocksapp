@@ -13,3 +13,5 @@ node_modules/
 .next/
 *.tsbuildinfo
 .DS_Store
+# Chat evaluation results
+backend/evals/results/

@@ -83,6 +83,15 @@ Without `SECRET_KEY` the backend refuses to start on Railway.
 cd backend && pip install pytest && pytest
 ```
 
+## Chat evaluation (live)
+A separate evaluation sends 25 real questions to Claude through the app's own prompt and safety checks,
+and scores grounding, refusing financial advice, resisting prompt injection in headlines, and proposing
+the right watchlist changes. It needs `ANTHROPIC_API_KEY` and is not part of the test run:
+```
+cd backend && python -m evals.run_chat_eval
+```
+See `backend/evals/README.md`.
+
 ## Endpoints
 | Method | Path | Purpose |
 |---|---|---|
