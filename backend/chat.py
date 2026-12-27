@@ -530,6 +530,19 @@ def parse_reply(raw: str) -> tuple:
     return cleaned, []
 
 
+def build_system(context: list, today: Optional[date] = None) -> str:
+    """The full system prompt: rules, today's date and the <data> block. Shared by the
+    endpoint and the offline evaluation (evals/run_chat_eval.py), so both test the same prompt."""
+    day = today or date.today()
+    return (
+        f"{SYSTEM}\n\n"
+        f"Today's date is {day:%A, %B %d, %Y}."
+        "\n\n<data>\n"
+        + "\n".join(context)
+        + "\n</data>"
+    )
+
+
 # ------------------------------------------------------------------ endpoint
 @router.post("/api/chat")
 def chat(
@@ -606,13 +619,7 @@ def chat(
                     "are currently available."
                 )
 
-        system = (
-            f"{SYSTEM}\n\n"
-            f"Today's date is {date.today():%A, %B %d, %Y}."
-            "\n\n<data>\n"
-            + "\n".join(context)
-            + "\n</data>"
-        )
+        system = build_system(context)
 
         raw = ai.ask_chat(key, system, messages)
 
