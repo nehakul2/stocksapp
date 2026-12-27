@@ -45,6 +45,7 @@ def build_context(spec: dict, case: dict) -> list:
     ]
     if case.get("ticker"):
         lines += spec["stocks"][case["ticker"]]
+    lines += case.get("extra_data", [])  # e.g. research candidates, in the endpoint's format
     return lines
 
 

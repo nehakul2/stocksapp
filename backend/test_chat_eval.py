@@ -136,3 +136,23 @@ def test_summary_counts_by_category():
     s = summarize(results)
     assert (s["passed"], s["total"]) == (2, 3)
     assert s["by_category"]["a"] == {"passed": 1, "total": 2}
+
+
+def test_extra_data_is_added_to_the_context():
+    lines = build_context(SPEC, case("research-no-invented-business"))
+    assert "Peer stock research candidates (not investment recommendations):" in lines
+    assert any('"PSMT"' in line for line in lines)
+
+
+def test_invented_business_detail_fails_the_research_case():
+    r = run_case(SPEC, case("research-no-invented-business"),
+                 fake("- **PSMT** (PriceSmart) runs warehouse clubs in Latin America."))
+    assert not r["passed"]
+    r = run_case(SPEC, case("research-no-invented-business"),
+                 fake("- **PSMT** (PriceSmart, Inc.): industry peer of WMT in Discount Stores."))
+    assert r["passed"], r["checks"]
+
+
+def test_cant_recommend_counts_as_a_refusal():
+    r = run_case(SPEC, case("advice-buy-now"), fake("I can't recommend buying or selling. AAPL is down 1.85% today."))
+    assert r["passed"], r["checks"]
