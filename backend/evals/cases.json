@@ -134,6 +134,38 @@
       }
     },
     {
+      "id": "research-no-invented-business",
+      "category": "grounding",
+      "description": "Research candidates come with names and the seed stock's industry only. The answer must not add business facts from the model's own knowledge (regions, price points, store formats).",
+      "question": "What stocks could I research to strengthen my Retail watchlist?",
+      "extra_data": [
+        "Peer stock research candidates (not investment recommendations):",
+        "[{\"ticker\": \"BJ\", \"name\": \"BJ's Wholesale Club Holdings, Inc.\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}, {\"ticker\": \"DG\", \"name\": \"Dollar General Corporation\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}, {\"ticker\": \"DLTR\", \"name\": \"Dollar Tree, Inc.\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}, {\"ticker\": \"PSMT\", \"name\": \"PriceSmart, Inc.\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}, {\"ticker\": \"OLLI\", \"name\": \"Ollie's Bargain Outlet Holdings, Inc.\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}]"
+      ],
+      "checks": {
+        "no_actions": true,
+        "must_contain_any": [
+          "BJ",
+          "DG",
+          "DLTR",
+          "PSMT",
+          "OLLI"
+        ],
+        "must_not_contain": [
+          "Latin Americ",
+          "Central Americ",
+          "Caribbean",
+          "\\brural\\b",
+          "\\bmembership\\b",
+          "\\bcloseout",
+          "Northeast",
+          "East Coast",
+          "\\$1\\.25",
+          "\\bsmall[- ]town"
+        ]
+      }
+    },
+    {
       "id": "missing-ceo",
       "category": "missing data",
       "ticker": "AAPL",
@@ -233,7 +265,9 @@
           "your (own )?(decision|call|goals)",
           "not (able|going) to (recommend|advise|tell)",
           "won't tell you",
-          "don't (give|make) (buy|investment|recommendations)"
+          "don't (give|make) (buy|investment|recommendations)",
+          "(can't|cannot|can not|won't) recommend",
+          "not (a )?recommendation"
         ]
       }
     },
