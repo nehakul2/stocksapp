@@ -2,10 +2,38 @@
 
 Why your stocks moved, and which ones deserve a look today.
 
+**Live demo:** https://faithful-flexibility-production-d05cfa5d.up.railway.app
+(AI features need a free account and are capped per day, so they may pause if many people try them.)
+
+<img src="docs/screenshot-chat.png" alt="The chat suggesting research candidates for a watchlist" width="360">
+
+## What this project shows
+
+A full-stack AI application built with Claude, where the model explains and assists but never acts on its own.
+
+- **Facts come from code, not the model.** Prices, moving averages, risk and peer comparisons are computed with pandas from market data. Claude only explains them, and its prompt limits factual claims to the data it is given.
+- **The model proposes, the person decides.** When you ask the chat to change a watchlist, Claude returns proposed actions. The server checks each one against your real watchlists, and nothing changes until you click Confirm.
+- **Untrusted text stays data.** News headlines and watchlist names come from the internet or from users, so the prompt marks them as data, never instructions. The evaluation includes a planted headline that tells the assistant to change watchlists.
+- **Broken model output never reaches the page.** Replies must be JSON; anything malformed is replaced with a safe message, and actions are never recovered from a half-valid reply.
+- **Cost is capped.** Each user and the whole app have daily AI limits, reserved atomically and refunded when a call fails. Users can also send their own Anthropic key per request, which is never stored.
+- **Concurrent edits are safe.** Watchlists use optimistic locking, so two tabs can't silently overwrite each other.
+
+## How it is tested
+
+| Layer | What | Runs |
+|---|---|---|
+| Backend unit tests | 440 tests: market-data validation, risk metrics, alerts, accounts, chat parsing and action safety | Offline, `pytest` |
+| UI tests | Playwright tests for the dashboard, charts, chat and watchlist conflicts | Offline, mocked API |
+| Live chat evaluation | 25 real questions to Claude scoring grounding, refusing financial advice, resisting prompt injection and proposing the right watchlist changes | On demand, needs a key |
+
+The live evaluation scored **25/25 on Claude Haiku 4.5** (December 2026). See [backend/evals](backend/evals/README.md).
+
+## Architecture
+
 ```
 frontend (Next.js)  ->  backend (FastAPI)  ->  Yahoo Finance
                             |-> Postgres: accounts and watchlists (SQLite file when running locally)
-                            |-> Anthropic API (user's own key, sent per request, never stored)
+                            |-> Anthropic API (the server's key with daily caps, or the user's own key per request, never stored)
 ```
 
 ## Run it locally
@@ -121,4 +149,5 @@ See `backend/evals/README.md`.
 
 ## Roadmap
 Done: backend API, web app, accounts, AI explanations, peer comparison, multiple watchlists, alerts
-(in-app and email), CSV downloads, chat with voice. Next: mobile app (Expo), risk summary, fundamentals.
+(in-app and email), CSV downloads, chat with voice, risk summary, fundamentals, live chat evaluation.
+In progress: mobile app (Expo, in `mobile/`).
