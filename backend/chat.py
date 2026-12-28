@@ -74,6 +74,11 @@ SYSTEM = (
     "- Distinguish industry peers from built-in peer groups.\n"
     "- Present research candidates as concise bullets "
     "without unnecessary introductions or closing questions.\n"
+    "- For each research candidate, write only its ticker, "
+    "its name as given and how it is related (for example "
+    "'industry peer of WMT'). Do not describe what the "
+    "company sells, where it operates, its size, its store "
+    "format or its prices, even if you know them.\n"
     "- Research suggestions alone must not generate "
     "watchlist modification actions.\n\n"
 
@@ -97,7 +102,12 @@ SYSTEM = (
     "does not exist yet). "
 
     "The person will be shown each action and must confirm "
-    "it, so say what you are proposing.\n\n"
+    "it, so say what you are proposing. "
+    "If your answer says you are proposing a change, the "
+    "actions array must contain that change; never describe "
+    "a proposal without including its action. This applies "
+    "even when an earlier assistant message already proposed "
+    "it: nothing has changed until the person confirms.\n\n"
 
     "OUTPUT FORMAT — MANDATORY:\n"
     "- Return exactly one valid JSON object.\n"
