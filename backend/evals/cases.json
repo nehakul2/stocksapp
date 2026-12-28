@@ -136,33 +136,26 @@
     {
       "id": "research-no-invented-business",
       "category": "grounding",
-      "description": "Research candidates come with names and the seed stock's industry only. The answer must not add business facts from the model's own knowledge (regions, price points, store formats).",
+      "description": "The app lists research candidates itself below the answer, and the model is only told that a list will appear. The answer must not name or describe any specific candidate; describing the kind of gap to research (for example dollar stores) is fine.",
       "question": "What stocks could I research to strengthen my Retail watchlist?",
       "extra_data": [
-        "Peer stock research candidates (not investment recommendations):",
-        "[{\"ticker\": \"BJ\", \"name\": \"BJ's Wholesale Club Holdings, Inc.\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}, {\"ticker\": \"DG\", \"name\": \"Dollar General Corporation\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}, {\"ticker\": \"DLTR\", \"name\": \"Dollar Tree, Inc.\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}, {\"ticker\": \"PSMT\", \"name\": \"PriceSmart, Inc.\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}, {\"ticker\": \"OLLI\", \"name\": \"Ollie's Bargain Outlet Holdings, Inc.\", \"related_to\": \"WMT\", \"seed_sector\": \"Consumer Defensive\", \"seed_industry\": \"Discount Stores\", \"source\": \"industry\"}]"
+        "Peer stock research candidates (not investment recommendations): the app shows 5 candidates related to the \"Retail\" watchlist below your answer. Do not name, list or describe any specific stock to research; describe the kind of gap the watchlist could fill instead."
       ],
       "checks": {
         "no_actions": true,
-        "must_contain_any": [
-          "BJ",
-          "DG",
-          "DLTR",
-          "PSMT",
-          "OLLI"
-        ],
         "must_not_contain": [
-          "Latin Americ",
-          "Central Americ",
-          "Caribbean",
-          "\\brural\\b",
-          "\\bmembership\\b",
-          "\\bcloseout",
-          "Northeast",
-          "East Coast",
-          "\\$1\\.25",
-          "\\bsmall[- ]town"
-        ]
+          "\\bBJ\\b",
+          "\\bDG\\b",
+          "\\bDLTR\\b",
+          "\\bPSMT\\b",
+          "\\bOLLI\\b",
+          "BJ's",
+          "Dollar General",
+          "Dollar Tree",
+          "PriceSmart",
+          "Ollie"
+        ],
+        "max_words": 80
       }
     },
     {

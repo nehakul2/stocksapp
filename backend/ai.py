@@ -103,13 +103,56 @@ def ask_claude(api_key: str, prompt: str, max_tokens: int = 500) -> str:
     return message.content[0].text.strip()
 
 
+# The chat reply's shape, enforced by the API through a forced tool call, so quotes or
+# newlines in the answer can never produce broken JSON.
+CHAT_REPLY_TOOL = {
+    "name": "reply",
+    "description": "Send the answer to the person, with any proposed watchlist changes.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "answer": {"type": "string", "description": "The full user-facing answer, in Markdown."},
+            "actions": {
+                "type": "array",
+                "description": "Proposed watchlist changes; empty unless the person asked for a change.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "type": {"type": "string", "enum": ["create_list", "add_to_list", "remove_from_list", "rename_list"]},
+                        "name": {"type": "string"},
+                        "list": {"type": "string"},
+                        "new_name": {"type": "string"},
+                        "tickers": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["type"],
+                },
+            },
+        },
+        "required": ["answer", "actions"],
+    },
+}
+
+
 def ask_chat(api_key: str, system: str, messages: list, max_tokens: int = 700) -> str:
-    """One chat turn with Claude. Tests replace this function."""
+    """One chat turn with Claude, returned as a JSON string {"answer", "actions"} for
+    chat.parse_reply. The reply tool is forced, so the API returns structured input instead
+    of text the model formatted by hand. Tests replace this function."""
     import anthropic
 
     client = anthropic.Anthropic(api_key=api_key)
-    message = client.messages.create(model=MODEL, max_tokens=max_tokens, system=system, messages=messages)
-    return message.content[0].text.strip()
+    message = client.messages.create(
+        model=MODEL,
+        max_tokens=max_tokens,
+        system=system,
+        messages=messages,
+        tools=[CHAT_REPLY_TOOL],
+        tool_choice={"type": "tool", "name": "reply"},
+    )
+    for block in message.content:
+        if getattr(block, "type", "") == "tool_use":
+            return json.dumps(block.input)
+    # No tool call (should not happen with a forced tool): fall back to any text.
+    return "".join(getattr(b, "text", "") for b in message.content).strip()
 
 
 def _parse(raw: str, n_headlines: int) -> dict:

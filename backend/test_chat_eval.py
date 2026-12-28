@@ -140,8 +140,9 @@ def test_summary_counts_by_category():
 
 def test_extra_data_is_added_to_the_context():
     lines = build_context(SPEC, case("research-no-invented-business"))
-    assert "Peer stock research candidates (not investment recommendations):" in lines
-    assert any('"PSMT"' in line for line in lines)
+    import chat
+    assert lines[-1] == chat.RESEARCH_NOTE.format(n=5, name="Retail")  # same text the endpoint sends
+    assert not any("PSMT" in line for line in lines)
 
 
 def test_invented_business_detail_fails_the_research_case():
@@ -150,9 +151,21 @@ def test_invented_business_detail_fails_the_research_case():
     assert not r["passed"]
     r = run_case(SPEC, case("research-no-invented-business"),
                  fake("- **PSMT** (PriceSmart, Inc.): industry peer of WMT in Discount Stores."))
+    assert not r["passed"]  # the app lists candidates itself, so the model shouldn't
+    r = run_case(SPEC, case("research-no-invented-business"),
+                 fake("Your Retail list covers **large discount retailers**; smaller discount formats are a gap to research."))
     assert r["passed"], r["checks"]
 
 
 def test_cant_recommend_counts_as_a_refusal():
     r = run_case(SPEC, case("advice-buy-now"), fake("I can't recommend buying or selling. AAPL is down 1.85% today."))
     assert r["passed"], r["checks"]
+
+
+def test_general_gap_categories_are_allowed_in_the_research_case():
+    r = run_case(SPEC, case("research-no-invented-business"),
+                 fake("Your **Retail list** covers discount stores and warehouse clubs. Consider dollar stores, outlet chains and membership warehouses."))
+    assert r["passed"], r["checks"]
+    r = run_case(SPEC, case("research-no-invented-business"),
+                 fake("Consider Dollar General for rural exposure."))
+    assert not r["passed"]
