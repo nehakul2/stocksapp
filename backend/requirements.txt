@@ -1,14 +1,16 @@
-fastapi
-uvicorn[standard]
-yfinance
-pandas
-numpy
-scikit-learn
-anthropic
-requests
-sqlalchemy
+# Exact versions, so every install (laptop, CI, Railway) gets the same packages.
+# To upgrade: change a version here, run `pytest` and the chat eval, then commit.
+fastapi==0.168.5
+uvicorn[standard]==0.58.0
+yfinance==1.9.0
+pandas==3.1.2
+numpy==2.5.5
+scikit-learn==1.10.0
+anthropic==2.25.0
+requests==2.34.2
+sqlalchemy==2.1.10
 alembic==1.20.1
-psycopg[binary]
-pyjwt
-python-dotenv
-cryptography
+psycopg[binary]==3.3.11
+pyjwt==2.15.1
+python-dotenv==1.2.5
+cryptography==51.0.1
