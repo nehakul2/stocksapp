@@ -5,7 +5,7 @@ Why your stocks moved, and which ones deserve a look today.
 **Live demo:** https://faithful-flexibility-production-d05cfa5d.up.railway.app
 (AI features need a free account and are capped per day, so they may pause if many people try them.)
 
-<img src="docs/screenshot-chat.png" alt="The chat suggesting research candidates for a watchlist" width="360">
+<img src="docs/screenshot-chat.png" alt="The chat summarizing a watchlist, with research candidates listed by the app" width="360">
 
 ## What this project shows
 
@@ -14,7 +14,7 @@ A full-stack AI application built with Claude, where the model explains and assi
 - **Facts come from code, not the model.** Prices, moving averages, risk and peer comparisons are computed with pandas from market data. Claude only explains them, and its prompt limits factual claims to the data it is given.
 - **The model proposes, the person decides.** When you ask the chat to change a watchlist, Claude returns proposed actions. The server checks each one against your real watchlists, and nothing changes until you click Confirm.
 - **Untrusted text stays data.** News headlines and watchlist names come from the internet or from users, so the prompt marks them as data, never instructions. The evaluation includes a planted headline that tells the assistant to change watchlists.
-- **Broken model output never reaches the page.** Replies must be JSON; anything malformed is replaced with a safe message, and actions are never recovered from a half-valid reply.
+- **Model output has a fixed shape.** Replies come back through a tool with a defined schema; anything malformed is replaced with a safe message, and actions are never recovered from a half-valid reply.
 - **Cost is capped.** Each user and the whole app have daily AI limits, reserved atomically and refunded when a call fails. Users can also send their own Anthropic key per request, which is never stored.
 - **Concurrent edits are safe.** Watchlists use optimistic locking, so two tabs can't silently overwrite each other.
 
@@ -22,11 +22,17 @@ A full-stack AI application built with Claude, where the model explains and assi
 
 | Layer | What | Runs |
 |---|---|---|
-| Backend unit tests | 440 tests: market-data validation, risk metrics, alerts, accounts, chat parsing and action safety | Offline, `pytest` |
+| Backend unit tests | 446 tests: market-data validation, risk metrics, alerts, accounts, chat parsing and action safety | Offline, `pytest` |
 | UI tests | Playwright tests for the dashboard, charts, chat and watchlist conflicts | Offline, mocked API |
-| Live chat evaluation | 25 real questions to Claude scoring grounding, refusing financial advice, resisting prompt injection and proposing the right watchlist changes | On demand, needs a key |
+| Live chat evaluation | 26 real questions to Claude scoring grounding, refusing financial advice, resisting prompt injection and proposing the right watchlist changes | On demand, needs a key |
 
-The live evaluation scored **25/25 on Claude Haiku 4.5** (December 2026). See [backend/evals](backend/evals/README.md).
+The live evaluation scores **78/78 on Claude Haiku 4.5** (26 cases, three runs each, December 2026). See [backend/evals](backend/evals/README.md).
+
+What the evaluation found and how each was fixed:
+
+- **The model described research candidates from its own knowledge** (for example, a company's regions), even with a prompt rule against it. Fix: the app now builds the candidate list in code, and the model is only told that a list will appear.
+- **Some replies were malformed JSON**, when an answer contained quoted text. Fix: replies use a tool with a fixed schema, so the API returns structured data instead of hand-written JSON.
+- **The assistant sometimes said it was proposing a change but returned no action**, so no Confirm button appeared. Fix: a prompt rule that every described proposal includes its action, confirmed across repeated runs.
 
 ## Architecture
 
@@ -112,7 +118,7 @@ cd backend && pip install pytest && pytest
 ```
 
 ## Chat evaluation (live)
-A separate evaluation sends 25 real questions to Claude through the app's own prompt and safety checks,
+A separate evaluation sends 26 real questions to Claude through the app's own prompt and safety checks,
 and scores grounding, refusing financial advice, resisting prompt injection in headlines, and proposing
 the right watchlist changes. It needs `ANTHROPIC_API_KEY` and is not part of the test run:
 ```
