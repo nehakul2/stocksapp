@@ -222,7 +222,7 @@ watchlists = [{
     if (!t) return "Sign in first.";
     try {
       if (a.type === "create_list") {
-        const wl = await api.createWatchlist(t, a.name ?? "");
+        const wl = await api.createWatchlist(t, a.name ?? "", "chat");
 
 let updatedWatchlist = wl;
 
@@ -231,7 +231,8 @@ if (a.tickers?.length) {
     t,
     wl.id,
     a.tickers,
-    wl.version
+    wl.version,
+    "chat"
   );
 
   updatedWatchlist = {
@@ -247,7 +248,7 @@ return null;
       const target = listsRef.current.find((l) => l.id === a.list_id);
       if (!target) return "That watchlist no longer exists.";
       if (a.type === "rename_list") {
-        const wl = await api.renameWatchlist(t, target.id, a.new_name ?? "");
+        const wl = await api.renameWatchlist(t, target.id, a.new_name ?? "", "chat");
         setLists((ls) => ls.map((w) => (w.id === target.id ? { ...w, name: wl.name } : w)));
         return null;
       }
@@ -260,7 +261,8 @@ return null;
     t,
     target.id,
     next,
-    target.version
+    target.version,
+    "chat"
   );
 
   if (tokenRef.current !== t) {

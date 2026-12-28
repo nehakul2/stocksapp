@@ -82,6 +82,11 @@ price above or below a level, or price crossing its 5, 20, 50, 100 or 200-day av
 when the app is open (and every 5 minutes after) and listed on the Alerts page, with history.
 Price history for any date range, and the watchlist table, download as CSV.
 
+## Activity log
+Every change to a watchlist is recorded: lists created, renamed or deleted, and stocks added or removed.
+The Activity page lists them newest first, and marks the changes you confirmed from a chat proposal as Chat,
+so you can always see what the assistant changed on your behalf.
+
 ## Email alerts
 Optional. Set `RESEND_API_KEY` (from resend.com) on the backend to switch it on. A background thread then
 checks every `ALERT_EMAIL_MINUTES` (default 15) and emails each user who turned it on, once when an alert
@@ -143,6 +148,7 @@ See `backend/evals/README.md`.
 | DELETE | /api/alerts/{id} | remove an alert |
 | POST | /api/alerts/check | check all alerts now, returns what is firing |
 | GET, DELETE | /api/alerts/history | alerts that fired |
+| GET | /api/activity | watchlist changes, newest first, marked page or chat |
 | GET, PUT | /api/settings | email alerts on or off |
 | POST | /api/chat | ask a question (optionally about a ticker); may propose watchlist changes |
 | GET | /api/stocks/{t}/peers | the stock next to similar companies and the S&P 500 |

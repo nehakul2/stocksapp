@@ -175,6 +175,19 @@ class AiUsage(Base):
     count: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class ActivityLog(Base):
+    """One change to a watchlist: what changed, when, and whether it came from the page or
+    from a chat proposal the person confirmed. Shown on the Activity page."""
+    __tablename__ = "activity_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    source: Mapped[str] = mapped_column(String(10))  # "page" or "chat"
+    action: Mapped[str] = mapped_column(String(20))  # created, renamed, deleted, added, removed
+    watchlist: Mapped[str] = mapped_column(String(60))
+    detail: Mapped[str] = mapped_column(String(400), default="")
+
+
 def init_db() -> None:
     Base.metadata.create_all(engine)
 

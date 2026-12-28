@@ -93,6 +93,7 @@ export default function Header() {
         <div className="spacer" />
         {authReady && (user ? (
           <div className="acct">
+            <Link href="/activity" className="bell">Activity</Link>
             <Link href="/alerts" className="bell" aria-label={firingCount ? `Alerts, ${firingCount} firing` : "Alerts"}>
               Alerts{firingCount > 0 && <span className="badge">{firingCount}</span>}
             </Link>
