@@ -1,5 +1,7 @@
 # Stock Insights
 
+[![CI](https://github.com/nehakul2/stocksapp/actions/workflows/ci.yml/badge.svg)](https://github.com/nehakul2/stocksapp/actions/workflows/ci.yml)
+
 Why your stocks moved, and which ones deserve a look today.
 
 **Live demo:** https://faithful-flexibility-production-d05cfa5d.up.railway.app
@@ -22,7 +24,7 @@ A full-stack AI application built with Claude, where the model explains and assi
 
 | Layer | What | Runs |
 |---|---|---|
-| Backend unit tests | 446 tests: market-data validation, risk metrics, alerts, accounts, chat parsing and action safety | Offline, `pytest` |
+| Backend unit tests | 446 tests: market-data validation, risk metrics, alerts, accounts, chat parsing and action safety | Offline, `pytest`, on every pull request (GitHub Actions) |
 | UI tests | Playwright tests for the dashboard, charts, chat and watchlist conflicts | Offline, mocked API |
 | Live chat evaluation | 26 real questions to Claude scoring grounding, refusing financial advice, resisting prompt injection and proposing the right watchlist changes | On demand, needs a key |
 
