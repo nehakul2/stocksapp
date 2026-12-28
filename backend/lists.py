@@ -3,7 +3,9 @@ import csv
 import io
 from datetime import date, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
@@ -12,7 +14,7 @@ from sqlalchemy.orm import Session
 
 import auth
 import core
-from db import Alert, AlertEmail, AlertEvent, AlertPause, User, Watchlist, WatchlistItem, WatchlistTicker, get_db
+from db import ActivityLog, Alert, AlertEmail, AlertEvent, AlertPause, User, Watchlist, WatchlistItem, WatchlistTicker, get_db
 
 router = APIRouter()
 
@@ -148,6 +150,38 @@ def set_tickers(
 
 
 
+# ------------------------------------------------------------------ activity log
+def change_source(x_change_source: Optional[str] = Header(default=None)) -> str:
+    """Where a watchlist change came from. The website sends X-Change-Source: chat when the
+    person confirms a change the chat proposed; everything else counts as the page."""
+    return "chat" if (x_change_source or "").strip().lower() == "chat" else "page"
+
+
+def log_activity(db: Session, user: User, source: str, action: str, watchlist: str, detail: str = "") -> None:
+    db.add(ActivityLog(user_id=user.id, source=source, action=action, watchlist=watchlist[:60], detail=detail[:400]))
+    db.commit()
+
+
+def log_ticker_changes(db: Session, user: User, source: str, watchlist: str, before: list, after: list) -> None:
+    added = [t for t in after if t not in before]
+    removed = [t for t in before if t not in after]
+    if added:
+        log_activity(db, user, source, "added", watchlist, ", ".join(added))
+    if removed:
+        log_activity(db, user, source, "removed", watchlist, ", ".join(removed))
+
+
+@router.get("/api/activity")
+def activity(limit: int = Query(50, ge=1, le=200), user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(ActivityLog).where(ActivityLog.user_id == user.id).order_by(ActivityLog.id.desc()).limit(limit)
+    ).all()
+    return {"events": [
+        {"id": r.id, "at": iso_utc(r.at), "source": r.source, "action": r.action, "watchlist": r.watchlist, "detail": r.detail}
+        for r in rows
+    ]}
+
+
 # ------------------------------------------------------------------ watchlists
 class NameBody(BaseModel):
     name: str
@@ -164,7 +198,8 @@ def list_watchlists(user: User = Depends(auth.current_user), db: Session = Depen
 
 
 @router.post("/api/watchlists", status_code=201)
-def create_watchlist(body: NameBody, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+def create_watchlist(body: NameBody, user: User = Depends(auth.current_user), db: Session = Depends(get_db),
+                     source: str = Depends(change_source)):
     existing = ensure_watchlists(db, user)
     if len(existing) >= MAX_WATCHLISTS:
         raise HTTPException(400, f"You can have at most {MAX_WATCHLISTS} watchlists.")
@@ -178,12 +213,15 @@ def create_watchlist(body: NameBody, user: User = Depends(auth.current_user), db
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "You already have a watchlist with that name.")
+    log_activity(db, user, source, "created", wl.name)
     return watchlist_json(db, wl)
 
 
 @router.patch("/api/watchlists/{watchlist_id}")
-def rename_watchlist(watchlist_id: int, body: NameBody, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+def rename_watchlist(watchlist_id: int, body: NameBody, user: User = Depends(auth.current_user), db: Session = Depends(get_db),
+                     source: str = Depends(change_source)):
     wl = get_owned(db, user, watchlist_id)
+    old_name = wl.name
     name = clean_name(body.name)
     if name_taken(ensure_watchlists(db, user), name, skip_id=wl.id):
         raise HTTPException(409, "You already have a watchlist with that name.")
@@ -193,12 +231,16 @@ def rename_watchlist(watchlist_id: int, body: NameBody, user: User = Depends(aut
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "You already have a watchlist with that name.")
+    if name != old_name:
+        log_activity(db, user, source, "renamed", name, f'from "{old_name}"')
     return watchlist_json(db, wl)
 
 
 @router.delete("/api/watchlists/{watchlist_id}")
-def delete_watchlist(watchlist_id: int, user: User = Depends(auth.current_user), db: Session = Depends(get_db)):
+def delete_watchlist(watchlist_id: int, user: User = Depends(auth.current_user), db: Session = Depends(get_db),
+                     source: str = Depends(change_source)):
     wl = get_owned(db, user, watchlist_id)
+    name = wl.name
     if len(ensure_watchlists(db, user)) <= 1:
         raise HTTPException(400, "You need at least one watchlist.")
     db.query(WatchlistTicker).filter(WatchlistTicker.watchlist_id == wl.id).delete()
@@ -206,6 +248,7 @@ def delete_watchlist(watchlist_id: int, user: User = Depends(auth.current_user),
     db.query(Alert).filter(Alert.watchlist_id == wl.id).delete()
     db.delete(wl)
     db.commit()
+    log_activity(db, user, source, "deleted", name)
     return {"watchlists": [watchlist_json(db, w) for w in ensure_watchlists(db, user)]}
 
 
@@ -214,16 +257,20 @@ def put_tickers(
     watchlist_id: int,
     body: TickersBody,
     user: User = Depends(auth.current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    source: str = Depends(change_source),
 ):
     wl = get_owned(db, user, watchlist_id)
-
-    return set_tickers(
+    before = tickers_of(db, wl.id)
+    name = wl.name
+    result = set_tickers(
         db,
         wl,
         body.tickers,
         body.version
     )
+    log_ticker_changes(db, user, source, name, before, result["tickers"])
+    return result
 
 
 # The original single-list endpoints keep working: they read and write the first watchlist.
@@ -240,16 +287,20 @@ def legacy_get(user: User = Depends(auth.current_user), db: Session = Depends(ge
 def legacy_put(
     body: TickersBody,
     user: User = Depends(auth.current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    source: str = Depends(change_source),
 ):
     wl = ensure_watchlists(db, user)[0]
-
-    return set_tickers(
+    before = tickers_of(db, wl.id)
+    name = wl.name
+    result = set_tickers(
         db,
         wl,
         body.tickers,
         body.version
     )
+    log_ticker_changes(db, user, source, name, before, result["tickers"])
+    return result
 
 # ------------------------------------------------------------------ alerts
 class AlertBody(BaseModel):
