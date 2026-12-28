@@ -20,6 +20,8 @@ A full-stack AI application built with Claude, where the model explains and assi
 - **Cost is capped.** Each user and the whole app have daily AI limits, reserved atomically and refunded when a call fails. Users can also send their own Anthropic key per request, which is never stored.
 - **Concurrent edits are safe.** Watchlists use optimistic locking, so two tabs can't silently overwrite each other.
 
+The reasoning and trade-offs behind each choice are in [DECISIONS.md](DECISIONS.md).
+
 ## How it is tested
 
 | Layer | What | Runs |
