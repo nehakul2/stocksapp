@@ -59,9 +59,14 @@ SYSTEM = (
     "the same as recommending an investment.\n"
     "- Help identify sector coverage, concentration and "
     "potential research gaps using the available data.\n"
-    "- When relevant candidates exist in the supplied data, "
-    "present them as research candidates, not investment "
-    "recommendations.\n"
+    "- When research candidates are in the supplied data, "
+    "the app lists them below your answer with how each is "
+    "related. Do not list, rank or describe them yourself, "
+    "and do not describe what any candidate company sells, "
+    "where it operates, its size, format or prices. Write "
+    "one or two short sentences on what the watchlist already "
+    "covers and what kind of gap the person could research, "
+    "using bold for the key point, then stop.\n"
     "- If candidate data is unavailable, suggest categories "
     "to research rather than inventing stock recommendations.\n"
     "- Do not claim that adding a stock will improve returns "
@@ -72,13 +77,7 @@ SYSTEM = (
     "exposure, financial strength or sector classifications "
     "unless explicitly supported by the supplied data.\n"
     "- Distinguish industry peers from built-in peer groups.\n"
-    "- Present research candidates as concise bullets "
-    "without unnecessary introductions or closing questions.\n"
-    "- For each research candidate, write only its ticker, "
-    "its name as given and how it is related (for example "
-    "'industry peer of WMT'). Do not describe what the "
-    "company sells, where it operates, its size, its store "
-    "format or its prices, even if you know them.\n"
+
     "- Research suggestions alone must not generate "
     "watchlist modification actions.\n\n"
 
@@ -109,17 +108,21 @@ SYSTEM = (
     "even when an earlier assistant message already proposed "
     "it: nothing has changed until the person confirms.\n\n"
 
-    "OUTPUT FORMAT — MANDATORY:\n"
-    "- Return exactly one valid JSON object.\n"
-    "- Do not include text before or after the JSON object.\n"
-    "- Do not wrap the JSON in Markdown code fences.\n"
-    "- Put the entire user-facing response inside answer.\n"
-    "- Use Markdown bullets inside the answer string "
-    "when appropriate, with escaped newline characters.\n"
-    "- Return an empty actions array when no watchlist "
+    "OUTPUT FORMAT:\n"
+    "- Always reply by calling the reply tool, with answer "
+    "and actions.\n"
+    "- Put the entire user-facing response in answer; use "
+    "Markdown bullets and bold when they help.\n"
+    "- Use an empty actions array when no watchlist "
     "modification was explicitly requested.\n"
+)
 
-    'Reply with JSON only: {"answer": "...", "actions": []}'
+
+RESEARCH_NOTE = (
+    "Peer stock research candidates (not investment recommendations): "
+    "the app shows {n} candidates related to the \"{name}\" watchlist below "
+    "your answer. Do not name, list or describe any specific stock to research; "
+    "describe the kind of gap the watchlist could fill instead."
 )
 
 
@@ -584,6 +587,7 @@ def chat(
     messages = history + [{"role": "user", "content": question}]
 
     counted = not own_key
+    research_list = ""
     if counted:
         ai.reserve(db, user.id)
     try:
@@ -613,16 +617,10 @@ def chat(
                 }
 
             if candidates:
-                context.append(
-                    "Peer stock research candidates "
-                    "(not investment recommendations):"
-                )
-
-                context.append(
-                    json.dumps(candidates)
-                    .replace("<", "\\u003c")
-                    .replace(">", "\\u003e")
-                )
+                # The model never sees the candidates: the app lists them below its answer,
+                # so it can't repeat them or add details that aren't in the data.
+                research_list = format_research_candidates(candidates)
+                context.append(RESEARCH_NOTE.format(n=len(candidates), name=target.name))
             else:
                 context.append(
                     "No additional peer research candidates "
@@ -643,6 +641,9 @@ def chat(
         )
 
     answer, actions = parse_reply(raw)
+    if research_list:
+        # The candidate list comes from code, not the model, so it can't gain invented details.
+        answer += "\n\n" + research_list
     cleaned, problems = clean_actions_report(actions, wls)
 
     if problems:

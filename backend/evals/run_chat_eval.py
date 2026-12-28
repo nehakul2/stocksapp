@@ -80,6 +80,7 @@ def run_case(spec: dict, case: dict, ask) -> dict:
         "answer": answer,
         "actions": [a["label"] for a in actions],
         "problems": problems,
+        "raw": raw[:4000],  # the model's reply as received, for diagnosing failures
         "seconds": round(seconds, 2),
     }
 

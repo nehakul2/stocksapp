@@ -566,9 +566,14 @@ def test_chat_includes_research_candidates(monkeypatch):
     assert response.status_code == 200
     assert calls == ["WMT"]
     assert "Peer stock research candidates" in SEEN["system"]
-    assert '"ticker": "COST"' in SEEN["system"]
-    assert '"ticker": "TGT"' in SEEN["system"]
+    # The model only learns that a list will be shown; it never sees the candidates.
+    assert "Costco" not in SEEN["system"]
+    assert '"ticker"' not in SEEN["system"]
     assert response.json()["actions"] == []
+    # The candidate list is appended by code after the model's short answer.
+    answer = response.json()["answer"]
+    assert "**Research candidates:**" in answer
+    assert "- **COST** (Costco) — Industry peer of WMT" in answer
 
 
 @pytest.mark.parametrize("question", [
