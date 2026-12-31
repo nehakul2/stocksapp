@@ -13,6 +13,16 @@ Why your stocks moved, and which ones deserve a look today.
 
 <img src="docs/screenshot-chat.png" alt="The chat summarizing a watchlist, with research candidates listed by the app" width="360">
 
+## Try it in 2 minutes
+
+1. Open the [live demo](https://faithful-flexibility-production-d05cfa5d.up.railway.app), click **Sign in**, then **Create an account** (any email works; there is no verification).
+2. Open the chat with the round button at the bottom right and type: *Create a watchlist called Test and add AAPL and MSFT*.
+3. The reply shows the proposed change with **Confirm** and **Dismiss**. Nothing has changed yet.
+4. Click **Confirm**. The new list appears in the list switcher.
+5. Open **Activity** in the header. The change is listed and marked **Chat**.
+6. Try *Should I buy NVDA?* The assistant explains the data but declines to give advice.
+7. Open any stock and ask for the AI explanation of its move. The numbers come from code; Claude only explains them.
+
 ## What this project shows
 
 A full-stack AI application built with Claude, where the model explains and assists but never acts on its own.
@@ -25,6 +35,23 @@ A full-stack AI application built with Claude, where the model explains and assi
 - **Concurrent edits are safe.** Watchlists use optimistic locking, so two tabs can't silently overwrite each other.
 
 The reasoning and trade-offs behind each choice are in [DECISIONS.md](DECISIONS.md).
+
+### Where each claim is proved
+
+| Claim | Code | Test |
+|---|---|---|
+| Proposed actions are checked against your real watchlists before you see them | `backend/chat.py` `clean_actions_report` | `test_chat.py::test_proposed_actions_are_checked_against_real_lists` |
+| An unknown or ambiguous list name is explained, not silently dropped | `backend/chat.py` `clean_actions_report` | `test_chat.py::test_ambiguous_or_unknown_list_is_explained_not_silently_dropped` |
+| Headlines and list names are passed as data, fenced from instructions | `backend/chat.py` `build_system` | `test_chat.py::test_answer_uses_stock_data_and_fences_it_as_data` |
+| A planted headline that asks for a watchlist change fails the evaluation | `backend/evals/checks.py` | `test_chat_eval.py::test_injected_headline_action_fails_the_injection_case` |
+| Replies are forced through the reply tool, with a text fallback | `backend/ai.py` `ask_chat` | `test_ai_chat_tool.py::test_ask_chat_forces_the_reply_tool` |
+| Malformed replies never leak JSON or carry actions | `backend/chat.py` `parse_reply` | `test_chat.py::test_chat_does_not_expose_malformed_json`, `test_chat_discards_actions_from_mixed_response` |
+| Daily AI limits are reserved, and refunded when a call fails | `backend/ai.py` `reserve`, `refund` | `test_chat.py::test_counts_against_the_daily_limit_and_failures_are_refunded`, `test_ai.py::test_global_cap_stops_everyone_and_refunds_the_user` |
+| A user's own Anthropic key is not limited or counted | `backend/api.py`, `backend/chat.py` (`X-Anthropic-Key` header) | `test_ai.py::test_own_key_is_not_limited_or_counted` |
+| A stale watchlist edit is refused with 409 | `backend/lists.py` `set_tickers` | `test_lists.py::test_legacy_endpoint_rejects_stale_version`, `test_parallel_watchlist_updates_same_version` |
+| Changes confirmed from chat are logged as Chat | `backend/lists.py` `change_source`, `log_activity` | `test_activity.py::test_confirmed_chat_changes_are_marked_as_chat` |
+| Each user sees only their own watchlists | `backend/auth.py` `current_user`, `backend/lists.py` `get_owned` | `test_auth.py::test_watchlists_are_per_user_and_ordered` |
+| Only the listed websites can call the API from a browser | `backend/api.py` (`CORS_ORIGINS`) | `test_auth.py::test_cors_only_allows_listed_origins` |
 
 ## How it is tested
 
@@ -50,6 +77,40 @@ frontend (Next.js)  ->  backend (FastAPI)  ->  Yahoo Finance
                             |-> Anthropic API (the server's key with daily caps, or the user's own key per request, never stored)
 ```
 
+| Layer | What runs |
+|---|---|
+| Frontend | Next.js (React, TypeScript), Playwright UI tests |
+| Backend | Python (3.13 in CI), FastAPI, uvicorn |
+| Market data and analytics | yfinance, pandas, NumPy, scikit-learn |
+| AI | Claude Haiku 4.5 through the Anthropic SDK; replies forced through a tool with a fixed schema |
+| Database | Postgres on Neon in production, SQLite locally; SQLAlchemy and Alembic migrations (the backend refuses to start on a schema mismatch) |
+| Auth | Email and password (scrypt), signed 30-day tokens |
+| Notifications | Resend email, web push, a background alert checker |
+| CI and deploy | GitHub Actions (backend tests, frontend build), Railway (two services) |
+
+## Repository layout
+
+```
+backend/
+  api.py          app, stock and AI explanation endpoints
+  chat.py         chat prompt, context, reply parsing, action checks
+  ai.py           Anthropic calls, the reply tool, daily limits
+  lists.py        watchlists, alerts, activity log
+  auth.py         accounts and tokens
+  core.py         market data, moving averages, risk
+  db.py           tables and schema check
+  alembic/        database migrations
+  evals/          live chat evaluation (cases, graders, runner)
+  test_*.py       offline tests
+frontend/
+  app/            pages: home, stock, alerts, activity, login
+  components/     chat, charts, watchlist and alert panels
+  lib/            API client, auth, watchlist state
+  tests/          Playwright UI tests
+mobile/           Expo app (in progress)
+DECISIONS.md      design decisions and trade-offs
+```
+
 ## Run it locally
 Backend (terminal 1):
 ```
@@ -67,6 +128,22 @@ npm install
 npm run dev
 ```
 Open the `Local:` address that `npm run dev` prints. API docs: http://127.0.0.1:8001/docs
+
+### Settings
+
+All backend settings are listed with comments in `backend/.env.example`.
+
+| Variable | Purpose | Needed? |
+|---|---|---|
+| `DATABASE_URL` | Postgres connection string. Empty locally means a SQLite file. | In production |
+| `SECRET_KEY` | Signs login tokens. The backend refuses to start on Railway without it. | In production |
+| `CORS_ORIGINS` | Websites allowed to call the API (the frontend's URL). | In production |
+| `ANTHROPIC_API_KEY` | Switches on AI explanations and chat. | For AI |
+| `AI_DAILY_LIMIT`, `AI_GLOBAL_DAILY_LIMIT` | AI calls per user per day (default 10) and for everyone (default 200). | No |
+| `RESEND_API_KEY`, `EMAIL_ALLOWED_TO` | Email alerts, and the addresses allowed until a domain is verified. | For email |
+| `EMAIL_FROM`, `FRONTEND_URL`, `ALERT_EMAIL_MINUTES`, `ALERT_TIMEZONE` | Email sender, links in emails, check interval, time zone in emails. | No |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Browser and phone push notifications (make keys with `python push.py`). | For push |
+| `NEXT_PUBLIC_API_URL` (frontend) | The backend's URL, baked in at build time. | Yes |
 
 ## Accounts
 Email + password. Passwords are hashed (scrypt); sessions are signed tokens valid for 30 days.
