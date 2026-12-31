@@ -1,6 +1,10 @@
 # Stock Insights
 
 [![CI](https://github.com/nehakul2/stocksapp/actions/workflows/ci.yml/badge.svg)](https://github.com/nehakul2/stocksapp/actions/workflows/ci.yml)
+[![tests](https://img.shields.io/badge/tests-455%20passing-brightgreen)](https://github.com/nehakul2/stocksapp/actions/workflows/ci.yml)
+[![eval](https://img.shields.io/badge/chat%20eval-26%20cases%20%C2%B7%2078%2F78-brightgreen)](backend/evals/README.md)
+[![model](https://img.shields.io/badge/model-Claude%20Haiku%204.5-6f42c1)](backend/ai.py)
+[![deploy](https://img.shields.io/badge/deploy-Railway-0b5fff)](https://faithful-flexibility-production-d05cfa5d.up.railway.app)
 
 Why your stocks moved, and which ones deserve a look today.
 
@@ -26,7 +30,7 @@ The reasoning and trade-offs behind each choice are in [DECISIONS.md](DECISIONS.
 
 | Layer | What | Runs |
 |---|---|---|
-| Backend unit tests | 446 tests: market-data validation, risk metrics, alerts, accounts, chat parsing and action safety | Offline, `pytest`, on every pull request (GitHub Actions) |
+| Backend unit tests | 455 tests: market-data validation, risk metrics, alerts, accounts, chat parsing and action safety | Offline, `pytest`, on every pull request (GitHub Actions) |
 | UI tests | Playwright tests for the dashboard, charts, chat and watchlist conflicts | Offline, mocked API |
 | Live chat evaluation | 26 real questions to Claude scoring grounding, refusing financial advice, resisting prompt injection and proposing the right watchlist changes | On demand, needs a key |
 
