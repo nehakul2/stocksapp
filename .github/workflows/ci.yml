@@ -45,3 +45,35 @@ jobs:
         run: npm ci
       - name: Build
         run: npm run build
+
+  security:
+    name: Security checks
+    runs-on: ubuntu-latest
+    # Warn-only for now: findings show in the job log, but don't fail CI.
+    # Remove this line to make a finding block the merge.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history, so the secret scan sees every commit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Python dependencies (pip-audit, known vulnerabilities)
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.txt
+      - name: Frontend dependencies (npm audit, production packages)
+        if: always()
+        working-directory: frontend
+        run: npm audit --omit=dev
+      - name: Committed secrets (gitleaks, full history)
+        if: always()
+        env:
+          GITLEAKS_VERSION: "8.30.0"
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar xz gitleaks
+          ./gitleaks git . --redact --no-banner --log-opts="--all"
