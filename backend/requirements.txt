@@ -1,10 +1,10 @@
 # Exact versions, so every install (laptop, CI, Railway) gets the same packages.
 # To upgrade: change a version here, run `pytest` and the chat eval, then commit.
-fastapi==0.168.5
+fastapi==0.170.1
 uvicorn[standard]==0.58.0
 yfinance==1.9.0
 pandas==3.1.2
-numpy==2.5.5
+numpy==2.6.0
 scikit-learn==1.10.0
 anthropic==2.25.0
 requests==2.34.2
