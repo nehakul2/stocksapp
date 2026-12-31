@@ -65,3 +65,11 @@ Short records of the main choices in Stock Insights: what was decided, why, and 
 **Why.** Anyone can run the app locally with no setup, while production keeps a real database.
 
 **Trade-off.** The two databases differ in places, so the tests can also run against Postgres (`TEST_DB_BACKEND=postgresql`).
+
+## 9. Security checks warn before they block
+
+**Decision.** Every pull request runs pip-audit, npm audit and gitleaks (full history), and Dependabot opens weekly grouped update PRs. The security job is warn-only for now (`continue-on-error: true`).
+
+**Why.** A new vulnerability can be published against an unchanged dependency at any time. Starting in warn mode shows what the checks find without a surprise red build; all three were clean when added, so switching to blocking is one line.
+
+**Trade-off.** While warn-only, a finding can be merged unnoticed unless someone reads the job. The live chat evaluation stays out of CI because it calls a paid API (see 5).

@@ -5,6 +5,7 @@
 [![eval](https://img.shields.io/badge/chat%20eval-26%20cases%20%C2%B7%2078%2F78-brightgreen)](backend/evals/README.md)
 [![model](https://img.shields.io/badge/model-Claude%20Haiku%204.5-6f42c1)](backend/ai.py)
 [![deploy](https://img.shields.io/badge/deploy-Railway-0b5fff)](https://faithful-flexibility-production-d05cfa5d.up.railway.app)
+[![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 Why your stocks moved, and which ones deserve a look today.
 
@@ -59,6 +60,7 @@ The reasoning and trade-offs behind each choice are in [DECISIONS.md](DECISIONS.
 |---|---|---|
 | Backend unit tests | 455 tests: market-data validation, risk metrics, alerts, accounts, chat parsing and action safety | Offline, `pytest`, on every pull request (GitHub Actions) |
 | UI tests | Playwright tests for the dashboard, charts, chat and watchlist conflicts | Offline, mocked API |
+| Security checks | Known vulnerabilities in Python and npm dependencies (pip-audit, npm audit) and committed secrets across the full git history (gitleaks). Dependabot opens weekly update PRs that go through the same CI | On every pull request (warn-only for now) |
 | Live chat evaluation | 26 real questions to Claude scoring grounding, refusing financial advice, resisting prompt injection and proposing the right watchlist changes | On demand, needs a key |
 
 The live evaluation scores **78/78 on Claude Haiku 4.5** (26 cases, three runs each, December 2026). See [backend/evals](backend/evals/README.md).
@@ -248,3 +250,6 @@ See `backend/evals/README.md`.
 Done: backend API, web app, accounts, AI explanations, peer comparison, multiple watchlists, alerts
 (in-app and email), CSV downloads, chat with voice, risk summary, fundamentals, live chat evaluation.
 In progress: mobile app (Expo, in `mobile/`).
+
+## License
+[MIT](LICENSE)
